@@ -254,6 +254,23 @@ public class ToolsPanel extends android.view.ContextThemeWrapper {
         if(closed||hasChildDialogs())return;int id=item.builtin();
         if(id<0){Intent intent=ToolsConfig.launchIntent(this,item);if(intent==null){Toast.makeText(this,"应用不可用，请在快速工具设置中重新选择",Toast.LENGTH_SHORT).show();return;}launchAfterClose(intent);return;}
         android.util.Log.i("ReplicaTools","tool="+id);
+        String action=systemControlForTile(id);
+        dev.edgeflow.ToolActionHost host=dev.edgeflow.ToolActionHost.find(this);
+        if(host!=null&&action!=null){
+            if(id==5)closeThen(()->dev.edgeflow.ActionExecutor.execute(getBaseContext(),action,gesture));
+            else host.systemControl(action,()->{if(!closed)runBuiltin(item,id);});
+            return;
+        }
+        runBuiltin(item,id);
+    }
+    private static String systemControlForTile(int id){
+        return switch(id){
+            case 0->"wifi";case 1->"sound_mode";case 2->"bluetooth";case 3->"rotation";case 5->"screen_record";
+            case 7->"flashlight";case 8->"dark_mode";case 12->"mobile_data";case 13->"airplane";case 14->"battery_saver";
+            case 15->"location";case 16->"dnd";case 17->"nfc";case 19->"auto_brightness";default->null;
+        };
+    }
+    private void runBuiltin(ToolsConfig.Item item,int id){
         switch(id){
             case 12:command("svc data "+(active(item)?"disable":"enable"));break;
             case 13:command("cmd connectivity airplane-mode "+(active(item)?"disable":"enable"));break;
@@ -267,12 +284,12 @@ public class ToolsPanel extends android.view.ContextThemeWrapper {
             case 1:command("CLASSPATH='"+getApplicationInfo().sourceDir.replace("'","'\\''")+"' app_process /system/bin replica.OplusBridge ringer "+((audio.getRingerMode()+1)%3));break;
             case 2:command("if [ \"$(settings get global bluetooth_on)\" = 1 ]; then svc bluetooth disable; else svc bluetooth enable; fi");break;
             case 3:command("settings put system accelerometer_rotation "+(Settings.System.getInt(getContentResolver(),"accelerometer_rotation",0)==0?1:0));break;
-            case 4:commandAfterClose("cmd statusbar expand-notifications");break;
+            case 4:closeThen(()->dev.edgeflow.ActionExecutor.openNotifications(getBaseContext()));break;
             case 5:commandAfterClose("am start -n com.oplus.screenrecorder/com.oplus.screenrecorder.MainActivity --es recorder_entrance SystemUIScreenAssistant");break;
-            case 6:commandAfterClose("input keyevent 120");break;
+            case 6:closeThen(dev.edgeflow.ActionExecutor.prepareScreenshot(getBaseContext()));break;
             case 7:try{if(cameraId!=null)cameras.setTorchMode(cameraId,!torch);}catch(Exception e){Toast.makeText(this,"手电筒不可用",Toast.LENGTH_SHORT).show();}break;
             case 8:command("cmd uimode night "+((getResources().getConfiguration().uiMode&48)==32?"no":"yes"));break;
-            case 9:commandAfterClose("input keyevent 26");break;
+            case 9:closeThen(()->dev.edgeflow.ActionExecutor.lockScreen(getBaseContext()));break;
             case 10:
                 final int[] seconds={15,30,60,120,300,600};
                 String[] labels={"15 秒","30 秒","1 分钟","2 分钟","5 分钟","10 分钟"};

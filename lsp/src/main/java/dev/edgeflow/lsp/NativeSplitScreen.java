@@ -15,7 +15,6 @@ import java.util.List;
 
 /** Uses the stock task-specific entry on the PKR110 firmware whose framework and services were inspected. */
 final class NativeSplitScreen {
-    private static final String VERIFIED_BUILD="OnePlus/PKR110/OP60EBL1:17/AP3A.240617.008/V.33b0c14-cf643a-d39add:user/release-keys";
     private final Object manager, canvas;
     private final Method topState, componentState, splitActive, choosingPartner, enter, windowingMode, activityType;
     private final Field display, user;
@@ -42,7 +41,7 @@ final class NativeSplitScreen {
     }
 
     static NativeSplitScreen resolve(Context context){
-        if(!VERIFIED_BUILD.equals(Build.FINGERPRINT)
+        if(!BackendIdentity.PKR110_BUILD.equals(Build.FINGERPRINT)
                 ||context.checkSelfPermission("oplus.permission.OPLUS_COMPONENT_SAFE")!=PackageManager.PERMISSION_GRANTED)return null;
         try{
             Method deviceSupport=Class.forName("android.app.ActivityTaskManager").getMethod("supportsSplitScreenMultiWindow",Context.class);

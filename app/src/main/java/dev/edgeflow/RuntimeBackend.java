@@ -16,8 +16,11 @@ public final class RuntimeBackend {
     private static volatile Status last=new Status(false,false,false,false,false,"","正在检查连接",new Bundle());
     public record Status(boolean connected,boolean framework,boolean current,boolean active,boolean requested,String phase,String message,Bundle raw){
         BackendActions.Capabilities actions(){
+            var controls=raw.getStringArrayList(BackendActions.SYSTEM_CONTROLS_AVAILABLE);
             return ready()?new BackendActions.Capabilities(raw.getBoolean(BackendActions.POWER_MENU_AVAILABLE),
-                    raw.getBoolean(BackendActions.SPLIT_SCREEN_AVAILABLE)):BackendActions.Capabilities.NONE;
+                    raw.getBoolean(BackendActions.SPLIT_SCREEN_AVAILABLE),raw.getBoolean(BackendActions.SCROLL_AVAILABLE),
+                    raw.getBoolean(BackendActions.MAGNIFICATION_AVAILABLE),raw.getBoolean(BackendActions.IME_PICKER_AVAILABLE),
+                    raw.getBoolean(BackendActions.ONE_HANDED_AVAILABLE),controls==null?java.util.Set.of():java.util.Set.copyOf(controls)):BackendActions.Capabilities.NONE;
         }
         String homeLabel(){
             if(phase.equals("FAULTED")||!raw.getString("persistent_error","").isEmpty())return "运行异常";

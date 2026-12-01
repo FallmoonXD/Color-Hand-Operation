@@ -55,10 +55,11 @@ public final class ActionExecutor {
   }
   return title(id);
  }
- public static void execute(Context c,String id,float[] anchor){
+ public static void execute(Context c,String id,float[] anchor){execute(c,id,anchor,true);}
+ private static void execute(Context c,String id,float[] anchor,boolean preferSystem){
   if(c==null||id==null||id.equals("none"))return;
   float[] points=anchor==null?replica.NativeState.defaultGesture(c):anchor.clone();
-  if(Looper.myLooper()!=Looper.getMainLooper()){MAIN.post(()->execute(c,id,points));return;}
+  if(Looper.myLooper()!=Looper.getMainLooper()){MAIN.post(()->execute(c,id,points,preferSystem));return;}
   try{
    // The focused window must still exist when Android delivers Back.
    if(id.equals("back")){
@@ -76,15 +77,19 @@ public final class ActionExecutor {
    if(id.startsWith(ShortcutEntry.PREFIX)){ShortcutPicker.start(c,id);return;}
    if(id.startsWith("app:")){launchApp(c,id.substring(4));return;}
    if(id.startsWith("shortcut:")){Intent in=Intent.parseUri(id.substring(9),Intent.URI_INTENT_SCHEME);in.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);start(c,in);return;}
+   ToolActionHost controlHost=ToolActionHost.find(c);
+   if(preferSystem&&controlHost!=null&&BackendActions.isSystemControl(id)){
+    controlHost.systemControl(id,()->execute(c,id,points,false));return;
+   }
    AudioManager audio=(AudioManager)c.getSystemService(Context.AUDIO_SERVICE);
    switch(id){
     case "home":global(c,AccessibilityService.GLOBAL_ACTION_HOME,"input keyevent 3");break;
     case "recents":global(c,AccessibilityService.GLOBAL_ACTION_RECENTS,"input keyevent 187");break;
     case "previous_app":root(c,"input keyevent 187; sleep 0.15; input keyevent 187",title(id));break;
-    case "notifications":global(c,AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS,"cmd statusbar expand-notifications");break;
+    case "notifications":openNotifications(c);break;
     case "quick_settings":global(c,AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS,"cmd statusbar expand-settings");break;
-    case "screen_off":global(c,AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN,"input keyevent 223");break;
-    case "screenshot":int generation=lifecycleGeneration;MAIN.postDelayed(()->{if(generation==lifecycleGeneration)global(c,AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT,"input keyevent 120");},180);break;
+    case BackendActions.SCREEN_OFF:lockScreen(c);break;
+    case BackendActions.SCREENSHOT:MAIN.postDelayed(prepareScreenshot(c),BackendActions.SCREENSHOT_DELAY_MS);break;
     case "volume_up":case "volume_down":audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,id.equals("volume_up")?1:-1,AudioManager.FLAG_SHOW_UI);if(c instanceof AccessibilityService||c instanceof replica.NativeVolumeSource)replica.VolumeOverlay.show(c,points);break;
     case "volume_mute":audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_TOGGLE_MUTE,AudioManager.FLAG_SHOW_UI);break;
     case "quick_tools":replica.ToolsOverlay.show(c,points);break;
@@ -93,11 +98,15 @@ public final class ActionExecutor {
     case "virtual_touchpad":TouchpadOverlay.show(c,points);break;
     case "navigation_panel":NavigationOverlay.show(c,points);break;
     case "keyboard_shortcuts":KeyboardShortcutsOverlay.show(c,points);break;
-    case "system_magnification":if(c instanceof AccessibilityService access)magnify(access,points);else message(c,"屏幕放大尚未接入当前运行方式");break;
+    case "system_magnification":if(c instanceof AccessibilityService access)magnify(access,points);else if(!performGlobal(c,ToolHostContract.ENTER_FULLSCREEN_MAGNIFICATION))message(c,"系统屏幕放大暂不可用");break;
     case "screen_magnifier":if(c instanceof AccessibilityService access)MagnificationOverlay.show(access,points);else message(c,"放大镜尚未接入当前运行方式");break;
     case "screen_free_move":if(c instanceof AccessibilityService access)ScreenMoveOverlay.show(access,points);else message(c,"屏幕自由移动尚未接入当前运行方式");break;
     case "widgets":replica.WidgetOverlay.show(c,points);break;
-    case "one_hand":root(c,bridge(c,"onehand 1"),title(id));break;
+    case BackendActions.ONE_HANDED:{
+     ToolActionHost host=ToolActionHost.find(c);
+     if(host!=null)host.enterOneHandedMode();else legacyOneHanded(c);
+     break;
+    }
     case "sidebar":root(c,"content call --uri content://com.coloros.sidebar --method OVOICE_OPEN_FLOATBAR_ACTION",title(id));break;
     case "power_menu":if(!performGlobal(c,AccessibilityService.GLOBAL_ACTION_POWER_DIALOG))message(c,"系统未允许打开电源菜单");break;
     case "split_screen":if(!performGlobal(c,AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN))message(c,"当前系统或应用不支持分屏动作");break;
@@ -107,7 +116,11 @@ public final class ActionExecutor {
     case "media_previous":dispatchMediaKey(audio,KeyEvent.KEYCODE_MEDIA_PREVIOUS);break;
     case "media_play_pause":dispatchMediaKey(audio,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);break;
     case "media_next":dispatchMediaKey(audio,KeyEvent.KEYCODE_MEDIA_NEXT);break;
-    case "scroll_up":case "scroll_down":if(c instanceof AccessibilityService access)scroll(access,id.equals("scroll_down"));else message(c,"页面滚动尚未接入当前运行方式");break;
+    case "scroll_up":case "scroll_down":{
+     if(c instanceof AccessibilityService access)scroll(access,id.equals("scroll_down"));
+     else{Runnable request=prepareScroll(c,id);if(request!=null)request.run();}
+     break;
+    }
     case "browser_forward":root(c,"input keyevent 125",title(id));break;
     case "close_app":closeCurrentApp(c, ForegroundAppCloser.target(c));break;
     case "flashlight":torch(c);break;
@@ -124,15 +137,17 @@ public final class ActionExecutor {
     case "auto_brightness":toggle(c,"system","screen_brightness_mode",title(id));break;
     case "screen_timeout":timeout(c,points);break;
     case "screen_record":root(c,"am start -n com.oplus.screenrecorder/com.oplus.screenrecorder.MainActivity --es recorder_entrance SystemUIScreenAssistant",title(id));break;
-    case "settings":start(c,new Intent(Settings.ACTION_SETTINGS));break;
+    case "settings":case "hotspot_settings":case "eye_comfort_settings":case "accessibility_settings":
+     if(!SystemSettingsPages.open(c,id))message(c,"系统未提供此设置页面");break;
     case "app_launcher":apps(c,points);break;
-    case "keyboard":((android.view.inputmethod.InputMethodManager)c.getSystemService(Context.INPUT_METHOD_SERVICE)).showInputMethodPicker();break;
+    case BackendActions.IME_PICKER:{
+     ToolActionHost host=ToolActionHost.find(c);
+     if(host!=null)host.showInputMethodPicker();else c.getSystemService(android.view.inputmethod.InputMethodManager.class).showInputMethodPicker();
+     break;
+    }
     case "color_inversion":toggle(c,"secure","accessibility_display_inversion_enabled",title(id));break;
     case "battery_saver":root(c,"if [ \"$(settings get global low_power)\" = 1 ]; then cmd power set-mode 0; else cmd power set-mode 1; fi",title(id));break;
     case "location":root(c,"if [ \"$(cmd location is-location-enabled)\" = true ]; then cmd location set-location-enabled false; else cmd location set-location-enabled true; fi",title(id));break;
-    case "hotspot_settings":start(c,new Intent("android.settings.TETHER_SETTINGS"));break;
-    case "eye_comfort_settings":start(c,new Intent(Settings.ACTION_NIGHT_DISPLAY_SETTINGS));break;
-    case "accessibility_settings":start(c,new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));break;
     default:message(c,"此动作尚未适配当前系统："+id);
    }
   }catch(Exception e){android.util.Log.e("EdgeActions",id,e);message(c,title(id)+"暂不可用："+e.getClass().getSimpleName());}
@@ -153,6 +168,15 @@ public final class ActionExecutor {
   }
   if (!accepted) message(service, "系统未允许屏幕放大，请检查无障碍服务状态");
  }
+ public static Runnable prepareScreenshot(Context c){
+  int generation=lifecycleGeneration;
+  ToolActionHost host=ToolActionHost.find(c);
+  Runnable request=host==null?()->global(c,AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT,"input keyevent "+KeyEvent.KEYCODE_SYSRQ):host.prepareScreenshot();
+  return ()->{if(generation==lifecycleGeneration&&request!=null)request.run();};
+ }
+ static void legacyOneHanded(Context c){root(c,bridge(c,"onehand 1"),title(BackendActions.ONE_HANDED));}
+ public static void openNotifications(Context c){global(c,AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS,"cmd statusbar expand-notifications");}
+ public static void lockScreen(Context c){global(c,AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN,"input keyevent "+KeyEvent.KEYCODE_SLEEP);}
  private static boolean performGlobal(Context c,int id){ToolActionHost host=ToolActionHost.find(c);return host!=null?host.globalAction(id):c instanceof AccessibilityService access&&access.performGlobalAction(id);}
  private static void global(Context c,int id,String fallback){if(!performGlobal(c,id)){if(ToolActionHost.find(c)==null)root(c,fallback,"系统动作");else message(c,"当前运行方式未提供此系统动作");}}
  public static void dispatchMediaKey(AudioManager audio,int key){audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,key));audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,key));}
@@ -195,6 +219,12 @@ public final class ActionExecutor {
     message(service, "关闭失败，请检查前台应用和 Root 授权");
    }
   });
+ }
+ static Runnable prepareScroll(Context c,String id){
+  ToolActionHost host=ToolActionHost.find(c);
+  Runnable request=host==null?null:host.prepareScroll("scroll_down".equals(id));
+  if(request==null)message(c,"当前窗口无法滚动");
+  return request;
  }
  private static void scroll(AccessibilityService c,boolean forward){AccessibilityNodeInfo node=c.getRootInActiveWindow();try{if(node==null||!scrollNode(node,forward))message(c,"当前页面没有可滚动区域");}finally{if(node!=null)node.recycle();}}
  private static boolean scrollNode(AccessibilityNodeInfo n,boolean forward){if(n==null)return false;if(n.isScrollable()&&n.performAction(forward?AccessibilityNodeInfo.ACTION_SCROLL_FORWARD:AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD))return true;for(int i=0;i<n.getChildCount();i++){AccessibilityNodeInfo child=n.getChild(i);try{if(scrollNode(child,forward))return true;}finally{if(child!=null)child.recycle();}}return false;}

@@ -39,9 +39,17 @@ P='dev.edgeflow';B=Path(__file__).resolve().parents[1]/'verification'
 def sh(*args):return subprocess.check_output(A+['shell',shlex.join(args)]).decode('utf-8',errors='replace')
 _display_size=None
 def current_display_size():
- match=re.search(r'\bcur=(\d+)x(\d+)',sh('dumpsys','window','displays'))
- if not match:raise RuntimeError('WindowManager did not report the current display size')
- return tuple(map(int,match.groups()))
+ # Recording can put a smaller virtual display ahead of the primary display.
+ dump=sh('dumpsys','window','displays')
+ sections=re.split(r'(?m)^[ \t]*Display:[ \t]+mDisplayId=(\d+)\b',dump)
+ if len(sections)>1:
+  dump=next((section for display_id,section in zip(sections[1::2],sections[2::2]) if display_id=='0'),'')
+ sizes=re.findall(r'\bcur=(\d+)x(\d+)\b',dump)
+ if len(sizes)!=1:
+  raise RuntimeError('WindowManager did not report an unambiguous current size for display 0')
+ width,height=map(int,sizes[0])
+ if width<=0 or height<=0:raise RuntimeError('WindowManager reported an invalid size for display 0')
+ return width,height
 def ui():
  global _display_size
  # The OEM occasionally kills the short-lived read-only accessibility probe (137).

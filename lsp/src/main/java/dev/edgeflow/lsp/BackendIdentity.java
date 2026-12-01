@@ -3,6 +3,7 @@ import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 /** Same implementation in CHO and the isolated development APK. */
 final class BackendIdentity {
+    static final String PKR110_BUILD="OnePlus/PKR110/OP60EBL1:17/AP3A.240617.008/V.33b0c14-cf643a-d39add:user/release-keys";
     static final String APP="dev.edgeflow",PILOT="dev.edgeflow.lsp.pilot";
     private static volatile String module=APP,source="";
     private static volatile boolean debugPilot;

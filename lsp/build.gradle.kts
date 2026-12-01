@@ -25,6 +25,7 @@ val syncGestureCore = tasks.register<SyncGestureCore>("syncGestureCore") {
     sources.from(rootProject.file("app/src/main/java/dev/edgeflow/ToolHostContract.java"))
     sources.from(rootProject.file("app/src/main/java/dev/edgeflow/BackendChoice.java"))
     sources.from(rootProject.file("app/src/main/java/dev/edgeflow/BackendActions.java"))
+    sources.from(rootProject.file("app/src/main/java/dev/edgeflow/SystemSettingsPages.java"))
     outputDirectory.set(layout.buildDirectory.dir("generated/gesture-core"))
 }
 abstract class SyncFeedbackResources : DefaultTask() {

@@ -306,6 +306,9 @@ public class MainActivity extends Activity {
   link(service,"后台运行",getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())?"已允许后台运行":"允许不受电池优化限制",()->open(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,Uri.parse("package:"+getPackageName()))));
   link(service,"系统自启动","前往 ColorOS 自启动设置",()->ActionExecutor.root(this,"am start -n com.oplus.battery/com.oplus.startupapp.view.StartupAppListActivity","系统自启动"));
   LinearLayout features=group("按功能授权");
+  Intent magnificationSettings=new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+  if(magnificationSettings.resolveActivity(getPackageManager())!=null)
+   link(features,"系统内容放大","在系统设置中打开「视觉 → 内容放大」",()->open(magnificationSettings));
   permissionRow(features,"相机","手电筒",android.Manifest.permission.CAMERA);
   permissionRow(features,"蓝牙","蓝牙快捷开关",android.Manifest.permission.BLUETOOTH_CONNECT);
   link(features,"勿扰访问权限",(getSystemService(NotificationManager.class).isNotificationPolicyAccessGranted()?"已允许":"未允许")+" · 声音模式与勿扰",()->open(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)));

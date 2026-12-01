@@ -10,7 +10,7 @@
 
 **从 0.5.0 起，CHO 需要 Android 13 及以上、Root 和支持现代 API 102 的 LSPosed。** 主要测试设备是一加 PKR110，运行 ColorOS 17 / Android 17。[兼容与已知问题](docs/compatibility.md)
 
-从 0.4.1 升级时请直接覆盖安装，以保留手势、面板和已有的小组件绑定。依赖无障碍服务或暂时无法使用 Root + LSPosed 的用户请保留 [0.4.1](https://github.com/FallmoonXD/Color-Hand-Operation/releases/tag/v0.4.1)。
+从 0.5.0 升级到 0.5.1，请直接覆盖安装并重启手机，保留现有手势、面板和小组件绑定。从 0.4.1 升级也请使用覆盖安装。依赖无障碍服务或暂时无法使用 Root + LSPosed 的用户请保留 [0.4.1](https://github.com/FallmoonXD/Color-Hand-Operation/releases/tag/v0.4.1)。
 
 1. 安装 APK，在 LSPosed 中启用 Color Hand Operation，确认系统框架和系统界面作用域，然后重启。首次解锁后打开 CHO，在「权限与运行」中完成 Root 授权，确认 LSPosed 已连接。
 2. 回到首页，打开手势总开关。左右两侧的默认动作相同。从边缘向内短直滑或短下斜滑会返回，上斜滑打开最近任务。

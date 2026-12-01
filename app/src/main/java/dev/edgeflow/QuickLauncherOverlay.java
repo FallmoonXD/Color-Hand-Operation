@@ -246,7 +246,12 @@ public final class QuickLauncherOverlay {
   });
   Choices choices=new Choices(list,"搜索系统动作");choices.filter();showDialog(builder("选择系统动作").setView(choices).setPositiveButton("保存",(d,n)->{if(closed)return;applyChoices(target,keys,selected);changed();}).setNegativeButton("取消",null).create(),true);
  }
- private void activate(String key){if(closed||hasChildUi())return;if(key.startsWith("folder:")){folderParentPage=page;folderId=key.substring(7);page=0;hoverMoved=false;render();position();return;}dismiss();if(key.startsWith("recent:")){int at=key.indexOf(':',7);int task=Integer.parseInt(key.substring(7,at));ActionExecutor.root(service,command("launch "+task),"切换任务");}else if(key.startsWith("action:"))ActionExecutor.execute(service,key.substring(7),anchor);else ActionExecutor.execute(service,key,anchor);}
+ private void activate(String key){if(closed||hasChildUi())return;if(key.startsWith("folder:")){folderParentPage=page;folderId=key.substring(7);page=0;hoverMoved=false;render();position();return;}
+  if(key.equals("action:"+BackendActions.SCREENSHOT)){dismiss(ActionExecutor.prepareScreenshot(service));return;}
+  if(key.startsWith("action:")&&BackendActions.isScroll(key.substring(7))&&ToolActionHost.find(service)!=null){
+   dismiss(ActionExecutor.prepareScroll(service,key.substring(7)));return;
+  }
+  dismiss();if(key.startsWith("recent:")){int at=key.indexOf(':',7);int task=Integer.parseInt(key.substring(7,at));ActionExecutor.root(service,command("launch "+task),"切换任务");}else if(key.startsWith("action:"))ActionExecutor.execute(service,key.substring(7),anchor);else ActionExecutor.execute(service,key,anchor);}
  private String command(String args){return "CLASSPATH="+shell(service.getApplicationInfo().sourceDir)+" app_process /system/bin dev.edgeflow.RecentTasksBridge "+args;}private static String shell(String s){return "'"+s.replace("'","'\\''")+"'";}
  private void loadRecent(boolean refresh){
   if(closed||recentLoading)return;recentLoading=true;recentError=null;render();
@@ -280,7 +285,12 @@ public final class QuickLauncherOverlay {
  public static void onGestureMotion(int action,float x,float y){QuickLauncherOverlay p=current;if(p==null||p.closed||p.editing||p.shortcutPicker!=null||p.popup!=null||!p.children.isEmpty())return;if(action==MotionEvent.ACTION_CANCEL){p.dismiss();return;}if(Math.hypot(x-p.anchor[2],y-p.anchor[3])>p.dp(8))p.hoverMoved=true;if(!p.hoverMoved)return;int hit=-1;for(int i=0;i<p.hitViews.size();i++){View v=p.hitViews.get(i);if(p.hitTile(v,x,y)){hit=i;break;}}if(hit!=p.hovered){for(int i=0;i<p.hitViews.size();i++)p.hitViews.get(i).setBackground(p.tileBackground(i==hit));p.hovered=hit;}if(action==MotionEvent.ACTION_UP&&hit>=0)p.activate(p.hitKeys.get(hit));}
  private void closeChildren(){pickerGeneration++;closePopup();if(shortcutPicker!=null){shortcutPicker.close();shortcutPicker=null;}for(AlertDialog d:new ArrayList<>(children))try{replica.ColorDialogBuilder.dismissImmediately(d);}catch(Exception ignored){}children.clear();if(recentRequest!=null){recentRequest.cancel();recentRequest=null;}}
  private void closeFromOutside(){if(children.isEmpty()&&shortcutPicker==null&&popup==null)dismiss();}
- private void dismiss(){if(closed)return;closed=true;closeChildren();if(current==this)current=null;if(motion!=null)motion.exit(()->{try{dialog.dismiss();}catch(Exception ignored){}});else dialog.dismiss();}
+ private void dismiss(){dismiss(null);}
+ private void dismiss(Runnable after){
+  if(closed)return;closed=true;closeChildren();if(current==this)current=null;
+  Runnable finish=()->{try{dialog.dismiss();}catch(RuntimeException unavailable){return;}if(after!=null)after.run();};
+  if(motion!=null)motion.exit(finish);else finish.run();
+ }
  private void remove(){closed=true;closeChildren();if(current==this)current=null;if(motion!=null)motion.cancel();try{dialog.dismiss();}catch(Exception ignored){}}
  private void cleanup(){closed=true;closeChildren();if(current==this)current=null;if(motion!=null)motion.cancel();}
 }

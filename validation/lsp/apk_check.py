@@ -33,7 +33,7 @@ with zipfile.ZipFile(apk) as archive:
     if integrated:
         assert not {'Ldev/edgeflow/lsp/PilotActivity;','Ldev/edgeflow/lsp/RootProbe;'}.intersection(defined)
         assert {'Ldev/edgeflow/RuntimeBackend;','Ldev/edgeflow/LspToolHostService;','Ldev/edgeflow/lsp/BackendApplication;'}.issubset(defined)
-for name in ['GestureRecognizer.java','GestureAngles.java','GestureHandleConfig.java','GestureWaveRenderer.java','GestureHaptics.java','GestureHapticPlayer.java','GestureAppearance.java','ToolHostContract.java','BackendChoice.java','BackendActions.java']:
+for name in ['GestureRecognizer.java','GestureAngles.java','GestureHandleConfig.java','GestureWaveRenderer.java','GestureHaptics.java','GestureHapticPlayer.java','GestureAppearance.java','ToolHostContract.java','BackendChoice.java','BackendActions.java','SystemSettingsPages.java']:
     assert (ROOT/'app/src/main/java/dev/edgeflow'/name).read_bytes()==(ROOT/'lsp/build/generated/gesture-core/dev/edgeflow'/name).read_bytes()
 for name in ['ColorSpringTrack.java','ColorControlPhysics.java']:
     assert (ROOT/'app/src/main/java/replica'/name).read_bytes()==(ROOT/'lsp/build/generated/gesture-core/replica'/name).read_bytes()

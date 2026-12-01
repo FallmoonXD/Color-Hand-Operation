@@ -106,23 +106,89 @@ public final class LspToolHostService extends Service implements replica.Overlay
         actions.execute(()->{Parcel data=Parcel.obtain();try{if(control==owner){data.writeInterfaceToken(ToolHostContract.CONTROL_DESCRIPTOR);data.writeTypedObject(target,0);owner.transact(ToolHostContract.VOLUME_OBSERVE,data,null,IBinder.FLAG_ONEWAY);}}catch(RemoteException failure){android.util.Log.w("CHOTools","Volume observation ended",failure);}finally{data.recycle();}});
     }
     @Override public boolean globalAction(int action){
-        if(!java.util.Set.of(1,2,3,4,5,android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_POWER_DIALOG,android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN,8,9).contains(action)||control==null)return false;
+        if(!java.util.Set.of(1,2,3,4,5,android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_POWER_DIALOG,android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN,8,9,ToolHostContract.ENTER_FULLSCREEN_MAGNIFICATION).contains(action)||control==null)return false;
+        String error=action==android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN?"当前应用或系统状态不支持分屏":"系统动作未执行，请检查运行状态";
+        if(action==ToolHostContract.ENTER_FULLSCREEN_MAGNIFICATION)error="请检查系统「内容放大」的快捷启用和放大方式";
+        dispatchControl(control,ToolHostContract.GLOBAL_ACTION,action,null,error);
+        return true;
+    }
+    @Override public void showInputMethodPicker(){
         IBinder owner=control;
+        if(owner!=null)dispatchControl(owner,ToolHostContract.SHOW_IME_PICKER,0,null,"系统未接受输入法选择请求");
+    }
+    @Override public void enterOneHandedMode(){
+        IBinder owner=control;
+        if(owner!=null)dispatchControl(owner,ToolHostContract.ENTER_ONE_HANDED,0,null,"请确认系统单手模式已开启，并在竖屏解锁后使用");
+    }
+    @Override public void systemControl(String id,Runnable compatibility){
+        IBinder owner=control;
+        if(owner==null||!BackendActions.isSystemControl(id))return;
+        String focus="previous_app".equals(id)?foreground(owner,true):"";
+        actions.execute(()->{
+            Parcel data=Parcel.obtain(),reply=Parcel.obtain();
+            try{
+                if(control!=owner)return;
+                data.writeInterfaceToken(ToolHostContract.CONTROL_DESCRIPTOR);data.writeString(id);data.writeString(focus);
+                if(!owner.transact(ToolHostContract.RUN_SYSTEM_CONTROL,data,reply,0)){
+                    main.post(()->{
+                        if(bound&&control==owner&&getSystemService(PowerManager.class).isInteractive()
+                                &&!getSystemService(KeyguardManager.class).isKeyguardLocked())compatibility.run();
+                    });
+                }else{reply.readException();}
+            }catch(RemoteException|RuntimeException failure){android.util.Log.w("CHOTools","System control unavailable",failure);}
+            finally{data.recycle();reply.recycle();}
+        });
+    }
+    @Override public Runnable prepareScreenshot(){
+        IBinder owner=control;
+        String focus=foreground(owner,true);
+        if(focus.isEmpty())return null;
+        return ()->dispatchControl(owner,ToolHostContract.GLOBAL_ACTION,
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT,focus,"系统未接受截屏请求");
+    }
+    @Override public Runnable prepareScroll(boolean down){
+        IBinder owner=control;
+        String focus=foreground(owner,true);
+        if(focus.isEmpty())return null;
+        return ()->{if(control==owner)dispatchControl(owner,ToolHostContract.SCROLL,down?1:0,focus,"前台窗口无法接收滚动");};
+    }
+    private void dispatchControl(IBinder owner,int code,int action,String expectedFocus,String error){
         actions.execute(()->{
             Parcel data=Parcel.obtain(),reply=Parcel.obtain();boolean accepted=false;
             try{
                 if(control!=owner)return;
-                data.writeInterfaceToken(ToolHostContract.CONTROL_DESCRIPTOR);data.writeInt(action);
-                if(owner.transact(ToolHostContract.GLOBAL_ACTION,data,reply,0)){reply.readException();accepted=reply.readInt()!=0;}
+                data.writeInterfaceToken(ToolHostContract.CONTROL_DESCRIPTOR);
+                if(code==ToolHostContract.GLOBAL_ACTION){
+                    if(expectedFocus!=null&&!expectedFocus.equals(foreground(owner,true)))return;
+                    data.writeInt(action);
+                }else if(code==ToolHostContract.SCROLL){data.writeBoolean(action!=0);data.writeString(expectedFocus);}
+                if(owner.transact(code,data,reply,0)){reply.readException();accepted=reply.readInt()!=0;}
+                else if(code==ToolHostContract.SHOW_IME_PICKER||code==ToolHostContract.ENTER_ONE_HANDED){
+                    main.post(()->{
+                        if(!bound||control!=owner||!getSystemService(PowerManager.class).isInteractive()
+                                ||getSystemService(KeyguardManager.class).isKeyguardLocked())return;
+                        if(code==ToolHostContract.ENTER_ONE_HANDED)ActionExecutor.legacyOneHanded(this);
+                        else getSystemService(android.view.inputmethod.InputMethodManager.class).showInputMethodPicker();
+                    });
+                    return;
+                }
             }catch(RemoteException|RuntimeException failure){android.util.Log.w("CHOTools","System action unavailable",failure);}
             finally{data.recycle();reply.recycle();}
-            if(!accepted)main.post(()->android.widget.Toast.makeText(this,action==android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN?"当前应用或系统状态不支持分屏":"系统动作未执行，请检查运行状态",android.widget.Toast.LENGTH_SHORT).show());
-        });return true;
+            if(!accepted)main.post(()->android.widget.Toast.makeText(this,error,android.widget.Toast.LENGTH_SHORT).show());
+        });
     }
-    @Override public String foregroundPackage(){
-        IBinder owner=control;if(owner==null)return "";Parcel data=Parcel.obtain(),reply=Parcel.obtain();
-        try{data.writeInterfaceToken(ToolHostContract.CONTROL_DESCRIPTOR);if(!owner.transact(ToolHostContract.FOREGROUND,data,reply,0))return "";reply.readException();String value=reply.readString();return value==null?"":value;}
-        catch(RemoteException|RuntimeException failure){return "";}finally{data.recycle();reply.recycle();}
+    @Override public String foregroundPackage(){return foreground(control,false);}
+    private String foreground(IBinder owner,boolean taskKey){
+        if(owner==null)return "";
+        Parcel data=Parcel.obtain(),reply=Parcel.obtain();
+        try{
+            data.writeInterfaceToken(ToolHostContract.CONTROL_DESCRIPTOR);
+            if(!owner.transact(ToolHostContract.FOREGROUND,data,reply,0))return "";
+            reply.readException();String value=reply.readString();
+            if(taskKey)value=reply.dataAvail()>0?reply.readString():null;
+            return value==null?"":value;
+        }catch(RemoteException|RuntimeException failure){return "";}
+        finally{data.recycle();reply.recycle();}
     }
     @Override public boolean touch(float[] points,long duration,int count,java.util.function.Consumer<Boolean> completion){
         IBinder owner=control;if(owner==null)return false;

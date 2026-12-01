@@ -16,6 +16,7 @@ import android.view.InputChannel;
 import android.view.InputEvent;
 import android.view.InputEventReceiver;
 import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import java.util.function.Consumer;
 
@@ -201,6 +202,46 @@ final class NativeInputSession implements AutoCloseable {
             if(!supported(action.id())){unsupported++;if(feedback!=null)feedback.release();emit();return;}
             if(feedback!=null)feedback.action(action.longer());
             if(action.id().equals("none"))noops++;
+            else if(dev.edgeflow.BackendActions.SCREEN_OFF.equals(action.id())){
+                if(api.trySystemKey(KeyEvent.KEYCODE_SLEEP))actions++;
+                else{rejectedActions++;lastActionError="系统未接受锁屏请求";}
+            }
+            else if(dev.edgeflow.BackendActions.SCREENSHOT.equals(action.id())){
+                MappedGestureSession owner=mapped;
+                handler.postDelayed(()->takeScreenshot(owner,action.focus()),dev.edgeflow.BackendActions.SCREENSHOT_DELAY_MS);
+            }
+            else if(dev.edgeflow.BackendActions.isSettingsPage(action.id())){
+                if(dev.edgeflow.SystemSettingsPages.open(context,action.id()))actions++;
+                else{
+                    rejectedActions++;lastActionError="系统未提供此设置页面";
+                    if(eligible())android.widget.Toast.makeText(context,lastActionError,android.widget.Toast.LENGTH_SHORT).show();
+                }
+            }
+            else if(dev.edgeflow.BackendActions.IME_PICKER.equals(action.id())&&api.imePicker!=null){
+                if(api.imePicker.show(context))actions++;
+                else{rejectedActions++;lastActionError="系统未接受输入法选择请求";}
+            }
+            else if(dev.edgeflow.BackendActions.ONE_HANDED.equals(action.id())&&api.oneHanded!=null){
+                String refusal=api.oneHanded.enter(context);
+                if(refusal==null)actions++;
+                else{
+                    rejectedActions++;lastActionError=refusal;
+                    if(eligible())android.widget.Toast.makeText(context,refusal,android.widget.Toast.LENGTH_SHORT).show();
+                }
+            }
+            else if(dev.edgeflow.BackendActions.isSystemControl(action.id())&&api.systemActions.supports(action.id())){
+                MappedGestureSession owner=mapped;
+                api.systemActions.run(action.id(),action.focus(),()->active&&mapped==owner&&eligible()
+                        &&action.focus().equals(scene.focus().key()),refusal->{
+                    if(!active||mapped!=owner)return;
+                    if(refusal==null)actions++;
+                    else{
+                        rejectedActions++;lastActionError=refusal;
+                        if(eligible())android.widget.Toast.makeText(context,refusal,android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                    emit();
+                });
+            }
             else if(toolWindowsAvailable&&isTool(action.id())){
                 android.os.ResultReceiver completion=new android.os.ResultReceiver(handler){
                     @Override protected void onReceiveResult(int code,Bundle result){
@@ -223,8 +264,13 @@ final class NativeInputSession implements AutoCloseable {
                     lastActionError=unavailable.getClass().getSimpleName()+": "+unavailable.getMessage();
                 }
             }
-            else if(dev.edgeflow.BackendActions.SPLIT_SCREEN.equals(action.id())){
-                String refusal=api.splitScreen.enter(context,action.focus());
+            else if(dev.edgeflow.BackendActions.isScroll(action.id())){
+                if(api.scroll.send(context,action.focus(),"scroll_down".equals(action.id()),action.anchor()))actions++;
+                else{rejectedActions++;lastActionError="前台窗口无法接收滚动";}
+            }
+            else if(dev.edgeflow.BackendActions.SPLIT_SCREEN.equals(action.id())||dev.edgeflow.BackendActions.MAGNIFICATION.equals(action.id())){
+                String refusal=dev.edgeflow.BackendActions.MAGNIFICATION.equals(action.id())
+                        ?api.magnification.enter(context):api.splitScreen.enter(context,action.focus());
                 if(refusal==null)actions++;
                 else{
                     rejectedActions++;lastActionError=refusal;
@@ -235,6 +281,20 @@ final class NativeInputSession implements AutoCloseable {
             else if(dev.edgeflow.BackendActions.POWER_MENU.equals(action.id())){rejectedActions++;lastActionError="System power menu unavailable";}
             else{rejectedActions++;error="Action rejected: "+action.id();handler.post(()->close("action-rejected"));}
         }catch(ReflectiveOperationException | RuntimeException failure){rejectedActions++;fail(failure);}
+        emit();
+    }
+    private void takeScreenshot(MappedGestureSession owner,String expectedFocus){
+        if(!active||mapped!=owner)return;
+        try{
+            SystemScene.Focus focus=scene.focus();
+            if(!focus.key().equals(expectedFocus)||!mappedEligible(focus)){
+                rejectedActions++;lastActionError="前台窗口已变化，截屏已取消";
+            }else if(api.trySystemKey(KeyEvent.KEYCODE_SYSRQ))actions++;
+            else{rejectedActions++;lastActionError="系统未接受截屏请求";}
+        }catch(RuntimeException unavailable){
+            rejectedActions++;lastActionError="无法确认截屏窗口";
+            android.util.Log.w("CHOInput","Screenshot target unavailable",unavailable);
+        }
         emit();
     }
     private static boolean isTool(String action){return dev.edgeflow.ToolHostContract.supports(action);}

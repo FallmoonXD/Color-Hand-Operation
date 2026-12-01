@@ -34,6 +34,8 @@ public final class ModuleEntry extends XposedModule {
                 return chain.proceed();
             });
         }catch(ReflectiveOperationException|RuntimeException|LinkageError failure){log(Log.WARN,"CHOLsp","Runtime dump unavailable",failure);}
+        try{StockTiles.install(this,param.getClassLoader());}
+        catch(ReflectiveOperationException|RuntimeException|LinkageError e){log(Log.WARN,"CHOSystemActions","Stock tile host unavailable",e);}
         // Observe scene flags only; no changes to navigation, permissions or vendor state.
         try {
             Class<?> state=Class.forName("com.android.systemui.model.SysUiStateImpl",false,param.getClassLoader());

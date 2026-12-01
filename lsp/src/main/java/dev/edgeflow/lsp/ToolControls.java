@@ -3,6 +3,7 @@ package dev.edgeflow.lsp;
 import android.app.KeyguardManager;
 import android.content.Context;
 import android.os.*;
+import android.view.KeyEvent;
 import dev.edgeflow.ToolHostContract;
 
 /** Only the app hosting this lease may request the listed navigation actions. */
@@ -21,7 +22,7 @@ final class ToolControls extends Binder {
         this.context=context;this.hostUid=hostUid;this.active=active;this.lease=lease;scene=new SystemScene(context);input=new NativeInputApi(context);TouchObservation.listen(physical);
     }
     @Override protected boolean onTransact(int code,Parcel data,Parcel reply,int flags)throws RemoteException{
-        if(code!=ToolHostContract.GLOBAL_ACTION&&code!=ToolHostContract.FOREGROUND&&code!=ToolHostContract.TOUCH&&code!=ToolHostContract.CANCEL_TOUCH&&code!=ToolHostContract.VOLUME_OBSERVE)return super.onTransact(code,data,reply,flags);
+        if(code!=ToolHostContract.GLOBAL_ACTION&&code!=ToolHostContract.FOREGROUND&&code!=ToolHostContract.TOUCH&&code!=ToolHostContract.CANCEL_TOUCH&&code!=ToolHostContract.VOLUME_OBSERVE&&code!=ToolHostContract.SCROLL&&code!=ToolHostContract.SHOW_IME_PICKER&&code!=ToolHostContract.ENTER_ONE_HANDED&&code!=ToolHostContract.RUN_SYSTEM_CONTROL)return super.onTransact(code,data,reply,flags);
         if(Binder.getCallingUid()!=hostUid)throw new SecurityException("Tool lease owner only");
         data.enforceInterface(ToolHostContract.CONTROL_DESCRIPTOR);
         if(code==ToolHostContract.VOLUME_OBSERVE){ResultReceiver callback=data.readTypedObject(ResultReceiver.CREATOR);data.enforceNoDataAvail();NativeVolumeState.watch(this,callback,()->!disposed);if(reply!=null)reply.writeNoException();return true;}
@@ -42,18 +43,56 @@ final class ToolControls extends Binder {
             finally{Binder.restoreCallingIdentity(caller);}return true;
         }
         if(reply==null)return false;
-        int action=code==ToolHostContract.GLOBAL_ACTION?data.readInt():0;data.enforceNoDataAvail();
+        int action=code==ToolHostContract.GLOBAL_ACTION?data.readInt():0;
+        boolean down=code==ToolHostContract.SCROLL&&data.readBoolean();
+        String expected=code==ToolHostContract.SCROLL?data.readString():null;
+        String controlId=code==ToolHostContract.RUN_SYSTEM_CONTROL?data.readString():null;
+        String controlFocus=code==ToolHostContract.RUN_SYSTEM_CONTROL?data.readString():null;
+        data.enforceNoDataAvail();
         long identity=Binder.clearCallingIdentity();
         try {
             boolean usable=usable();
-            if(code==ToolHostContract.FOREGROUND){String pkg=usable?scene.focus().pkg():"";reply.writeNoException();reply.writeString(pkg);return true;}
+            if(code==ToolHostContract.FOREGROUND){
+                SystemScene.Focus focus=usable?scene.focus():null;
+                reply.writeNoException();reply.writeString(focus==null?"":focus.pkg());reply.writeString(focus==null?"":focus.key());
+                return true;
+            }
+            if(code==ToolHostContract.RUN_SYSTEM_CONTROL){
+                if(!dev.edgeflow.BackendActions.isSystemControl(controlId))throw new IllegalArgumentException("Unknown system control");
+                if(usable&&!input.systemActions.supports(controlId))return false;
+                if(usable)new Handler(Looper.getMainLooper()).post(()->{
+                    if(!usable())return;
+                    String origin=scene.focus().key();
+                    input.systemActions.run(controlId,controlFocus,()->usable()&&origin.equals(scene.focus().key()),refusal->{
+                        if(refusal!=null&&usable())android.widget.Toast.makeText(context,refusal,android.widget.Toast.LENGTH_SHORT).show();
+                    });
+                });
+                reply.writeNoException();return true;
+            }
+            if(code==ToolHostContract.ENTER_ONE_HANDED){
+                if(usable&&input.oneHanded==null)return false;
+                boolean sent=usable&&input.oneHanded!=null&&input.oneHanded.enter(context)==null;
+                reply.writeNoException();reply.writeInt(sent?1:0);return true;
+            }
+            if(code==ToolHostContract.SHOW_IME_PICKER){
+                if(usable&&input.imePicker==null)return false; // Let the host use its existing public picker API.
+                boolean sent=usable&&input.imePicker!=null&&input.imePicker.show(context);
+                reply.writeNoException();reply.writeInt(sent?1:0);return true;
+            }
+            if(code==ToolHostContract.SCROLL){
+                boolean sent=usable&&input.scroll!=null&&input.scroll.send(context,expected,down,null);
+                reply.writeNoException();reply.writeInt(sent?1:0);return true;
+            }
             boolean accepted=false;
             if(usable)accepted=switch(action){
                 case 1->input.key(4);case 2->input.key(3);case 3->input.key(187);
                 case 4->MappedActions.execute(context,input,"notifications");case 5->MappedActions.execute(context,input,"quick_settings");
                 case android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_POWER_DIALOG->MappedActions.execute(context,input,dev.edgeflow.BackendActions.POWER_MENU);
                 case android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN->input.splitScreen!=null&&input.splitScreen.enter(context,scene.focus().key())==null;
-                case 8->input.key(223);case 9->input.key(120);default->false;
+                case ToolHostContract.ENTER_FULLSCREEN_MAGNIFICATION->input.magnification!=null&&input.magnification.enter(context)==null;
+                case android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN->input.trySystemKey(KeyEvent.KEYCODE_SLEEP);
+                case android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT->input.trySystemKey(KeyEvent.KEYCODE_SYSRQ);
+                default->false;
             };
             reply.writeNoException();reply.writeInt(accepted?1:0);return true;
         }catch(ReflectiveOperationException|RuntimeException failure){reply.writeException(new IllegalStateException("Tool control unavailable",failure));return true;}

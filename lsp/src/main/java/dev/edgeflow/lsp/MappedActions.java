@@ -16,7 +16,6 @@ final class MappedActions {
         if(MEDIA.containsKey(action)){int key=MEDIA.get(action);audio.dispatchMediaKeyEvent(new KeyEvent(0,key));audio.dispatchMediaKeyEvent(new KeyEvent(1,key));return true;}
         if(action.startsWith("volume_")){audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,action.equals("volume_up")?1:action.equals("volume_down")?-1:AudioManager.ADJUST_TOGGLE_MUTE,AudioManager.FLAG_SHOW_UI);return true;}
         if(action.equals("notifications")||action.equals("quick_settings")){Object bar=context.getSystemService(Class.forName("android.app.StatusBarManager"));bar.getClass().getMethod(action.equals("notifications")?"expandNotificationsPanel":"expandSettingsPanel").invoke(bar);return true;}
-        if(action.equals("settings")){context.startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));return true;}
         if(action.startsWith("app:")){
             String target=action.substring(4);ComponentName component=ComponentName.unflattenFromString(target);
             Intent launch=component==null?context.getPackageManager().getLaunchIntentForPackage(target):new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(component);

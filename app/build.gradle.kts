@@ -6,8 +6,8 @@ android {
   applicationId = "dev.edgeflow"
   minSdk = 33
   targetSdk = 35
-  versionCode = 29
-  versionName = "0.5.0"
+  versionCode = 30
+  versionName = "0.5.1"
  }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  sourceSets.getByName("main") {

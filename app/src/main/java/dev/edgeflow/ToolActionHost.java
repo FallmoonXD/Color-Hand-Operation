@@ -7,6 +7,11 @@ import android.content.ContextWrapper;
 public interface ToolActionHost {
     boolean globalAction(int action);
     String foregroundPackage();
+    void showInputMethodPicker();
+    void enterOneHandedMode();
+    void systemControl(String id,Runnable compatibility);
+    Runnable prepareScreenshot();
+    Runnable prepareScroll(boolean down);
     int handleClearance(boolean left);
     boolean touch(float[] points,long duration,int count,java.util.function.Consumer<Boolean> completion);
     void cancelTouch();
