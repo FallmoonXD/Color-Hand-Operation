@@ -89,7 +89,7 @@ public final class ActionExecutor {
     case "notifications":openNotifications(c);break;
     case "quick_settings":global(c,AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS,"cmd statusbar expand-settings");break;
     case BackendActions.SCREEN_OFF:lockScreen(c);break;
-    case BackendActions.SCREENSHOT:MAIN.postDelayed(prepareScreenshot(c),BackendActions.SCREENSHOT_DELAY_MS);break;
+    case BackendActions.SCREENSHOT:prepareScreenshot(c).run();break;
     case "volume_up":case "volume_down":audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,id.equals("volume_up")?1:-1,AudioManager.FLAG_SHOW_UI);if(c instanceof AccessibilityService||c instanceof replica.NativeVolumeSource)replica.VolumeOverlay.show(c,points);break;
     case "volume_mute":audio.adjustStreamVolume(AudioManager.STREAM_MUSIC,AudioManager.ADJUST_TOGGLE_MUTE,AudioManager.FLAG_SHOW_UI);break;
     case "quick_tools":replica.ToolsOverlay.show(c,points);break;
@@ -172,7 +172,13 @@ public final class ActionExecutor {
   int generation=lifecycleGeneration;
   ToolActionHost host=ToolActionHost.find(c);
   Runnable request=host==null?()->global(c,AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT,"input keyevent "+KeyEvent.KEYCODE_SYSRQ):host.prepareScreenshot();
-  return ()->{if(generation==lifecycleGeneration&&request!=null)request.run();};
+  return ()->MAIN.postDelayed(()->{if(generation==lifecycleGeneration&&request!=null)request.run();},BackendActions.SCREENSHOT_DELAY_MS);
+ }
+ public static Runnable prepareScreenRecording(Context c,float[] anchor){
+  float[] point=anchor.clone();
+  Runnable compatibility=()->execute(c,"screen_record",point,false);
+  ToolActionHost host=ToolActionHost.find(c);
+  return host==null?compatibility:host.prepareSystemControl("screen_record",compatibility);
  }
  static void legacyOneHanded(Context c){root(c,bridge(c,"onehand 1"),title(BackendActions.ONE_HANDED));}
  public static void openNotifications(Context c){global(c,AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS,"cmd statusbar expand-notifications");}

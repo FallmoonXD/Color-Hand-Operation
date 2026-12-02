@@ -247,6 +247,7 @@ public final class QuickLauncherOverlay {
   Choices choices=new Choices(list,"搜索系统动作");choices.filter();showDialog(builder("选择系统动作").setView(choices).setPositiveButton("保存",(d,n)->{if(closed)return;applyChoices(target,keys,selected);changed();}).setNegativeButton("取消",null).create(),true);
  }
  private void activate(String key){if(closed||hasChildUi())return;if(key.startsWith("folder:")){folderParentPage=page;folderId=key.substring(7);page=0;hoverMoved=false;render();position();return;}
+  if(key.equals("action:screen_record")){dismiss(ActionExecutor.prepareScreenRecording(service,anchor));return;}
   if(key.equals("action:"+BackendActions.SCREENSHOT)){dismiss(ActionExecutor.prepareScreenshot(service));return;}
   if(key.startsWith("action:")&&BackendActions.isScroll(key.substring(7))&&ToolActionHost.find(service)!=null){
    dismiss(ActionExecutor.prepareScroll(service,key.substring(7)));return;

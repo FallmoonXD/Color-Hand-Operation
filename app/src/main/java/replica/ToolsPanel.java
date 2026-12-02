@@ -257,7 +257,7 @@ public class ToolsPanel extends android.view.ContextThemeWrapper {
         String action=systemControlForTile(id);
         dev.edgeflow.ToolActionHost host=dev.edgeflow.ToolActionHost.find(this);
         if(host!=null&&action!=null){
-            if(id==5)closeThen(()->dev.edgeflow.ActionExecutor.execute(getBaseContext(),action,gesture));
+            if(id==5)closeThen(dev.edgeflow.ActionExecutor.prepareScreenRecording(getBaseContext(),gesture));
             else host.systemControl(action,()->{if(!closed)runBuiltin(item,id);});
             return;
         }

@@ -9,7 +9,8 @@ public interface ToolActionHost {
     String foregroundPackage();
     void showInputMethodPicker();
     void enterOneHandedMode();
-    void systemControl(String id,Runnable compatibility);
+    Runnable prepareSystemControl(String id,Runnable compatibility);
+    default void systemControl(String id,Runnable compatibility){prepareSystemControl(id,compatibility).run();}
     Runnable prepareScreenshot();
     Runnable prepareScroll(boolean down);
     int handleClearance(boolean left);

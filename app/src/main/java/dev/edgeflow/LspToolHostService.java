@@ -120,19 +120,21 @@ public final class LspToolHostService extends Service implements replica.Overlay
         IBinder owner=control;
         if(owner!=null)dispatchControl(owner,ToolHostContract.ENTER_ONE_HANDED,0,null,"请确认系统单手模式已开启，并在竖屏解锁后使用");
     }
-    @Override public void systemControl(String id,Runnable compatibility){
+    @Override public Runnable prepareSystemControl(String id,Runnable compatibility){
         IBinder owner=control;
-        if(owner==null||!BackendActions.isSystemControl(id))return;
-        String focus="previous_app".equals(id)?foreground(owner,true):"";
-        actions.execute(()->{
+        if(owner==null||!BackendActions.isSystemControl(id))return ()->{};
+        String focus=foreground(owner,true);
+        if(focus.isEmpty())return ()->controlMessage("无法确认前台窗口");
+        return ()->actions.execute(()->{
             Parcel data=Parcel.obtain(),reply=Parcel.obtain();
             try{
                 if(control!=owner)return;
+                if(!focus.equals(foreground(owner,true))){controlMessage("前台窗口已变化，操作已取消");return;}
                 data.writeInterfaceToken(ToolHostContract.CONTROL_DESCRIPTOR);data.writeString(id);data.writeString(focus);
                 if(!owner.transact(ToolHostContract.RUN_SYSTEM_CONTROL,data,reply,0)){
                     main.post(()->{
                         if(bound&&control==owner&&getSystemService(PowerManager.class).isInteractive()
-                                &&!getSystemService(KeyguardManager.class).isKeyguardLocked())compatibility.run();
+                                &&!getSystemService(KeyguardManager.class).isKeyguardLocked()&&focus.equals(foreground(owner,true)))compatibility.run();
                     });
                 }else{reply.readException();}
             }catch(RemoteException|RuntimeException failure){android.util.Log.w("CHOTools","System control unavailable",failure);}
@@ -142,9 +144,9 @@ public final class LspToolHostService extends Service implements replica.Overlay
     @Override public Runnable prepareScreenshot(){
         IBinder owner=control;
         String focus=foreground(owner,true);
-        if(focus.isEmpty())return null;
-        return ()->dispatchControl(owner,ToolHostContract.GLOBAL_ACTION,
-                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT,focus,"系统未接受截屏请求");
+        if(focus.isEmpty())return ()->controlMessage("无法确认截屏窗口");
+        return ()->dispatchControl(owner,ToolHostContract.SCREENSHOT_FOR_TASK,
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT,focus,"截屏已取消，请确认当前页面后重试");
     }
     @Override public Runnable prepareScroll(boolean down){
         IBinder owner=control;
@@ -159,11 +161,16 @@ public final class LspToolHostService extends Service implements replica.Overlay
                 if(control!=owner)return;
                 data.writeInterfaceToken(ToolHostContract.CONTROL_DESCRIPTOR);
                 if(code==ToolHostContract.GLOBAL_ACTION){
-                    if(expectedFocus!=null&&!expectedFocus.equals(foreground(owner,true)))return;
+                    if(expectedFocus!=null&&!expectedFocus.equals(foreground(owner,true))){controlMessage(error);return;}
                     data.writeInt(action);
                 }else if(code==ToolHostContract.SCROLL){data.writeBoolean(action!=0);data.writeString(expectedFocus);}
+                else if(code==ToolHostContract.SCREENSHOT_FOR_TASK)data.writeString(expectedFocus);
                 if(owner.transact(code,data,reply,0)){reply.readException();accepted=reply.readInt()!=0;}
-                else if(code==ToolHostContract.SHOW_IME_PICKER||code==ToolHostContract.ENTER_ONE_HANDED){
+                else if(code==ToolHostContract.SCREENSHOT_FOR_TASK){
+                    // Only an older module lacks this transaction. A declined request must not be retried.
+                    dispatchControl(owner,ToolHostContract.GLOBAL_ACTION,action,expectedFocus,error);
+                    return;
+                }else if(code==ToolHostContract.SHOW_IME_PICKER||code==ToolHostContract.ENTER_ONE_HANDED){
                     main.post(()->{
                         if(!bound||control!=owner||!getSystemService(PowerManager.class).isInteractive()
                                 ||getSystemService(KeyguardManager.class).isKeyguardLocked())return;
@@ -174,9 +181,10 @@ public final class LspToolHostService extends Service implements replica.Overlay
                 }
             }catch(RemoteException|RuntimeException failure){android.util.Log.w("CHOTools","System action unavailable",failure);}
             finally{data.recycle();reply.recycle();}
-            if(!accepted)main.post(()->android.widget.Toast.makeText(this,error,android.widget.Toast.LENGTH_SHORT).show());
+            if(!accepted)controlMessage(error);
         });
     }
+    private void controlMessage(String text){main.post(()->android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_SHORT).show());}
     @Override public String foregroundPackage(){return foreground(control,false);}
     private String foreground(IBinder owner,boolean taskKey){
         if(owner==null)return "";

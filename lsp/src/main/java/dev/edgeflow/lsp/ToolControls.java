@@ -22,7 +22,7 @@ final class ToolControls extends Binder {
         this.context=context;this.hostUid=hostUid;this.active=active;this.lease=lease;scene=new SystemScene(context);input=new NativeInputApi(context);TouchObservation.listen(physical);
     }
     @Override protected boolean onTransact(int code,Parcel data,Parcel reply,int flags)throws RemoteException{
-        if(code!=ToolHostContract.GLOBAL_ACTION&&code!=ToolHostContract.FOREGROUND&&code!=ToolHostContract.TOUCH&&code!=ToolHostContract.CANCEL_TOUCH&&code!=ToolHostContract.VOLUME_OBSERVE&&code!=ToolHostContract.SCROLL&&code!=ToolHostContract.SHOW_IME_PICKER&&code!=ToolHostContract.ENTER_ONE_HANDED&&code!=ToolHostContract.RUN_SYSTEM_CONTROL)return super.onTransact(code,data,reply,flags);
+        if(code!=ToolHostContract.GLOBAL_ACTION&&code!=ToolHostContract.FOREGROUND&&code!=ToolHostContract.TOUCH&&code!=ToolHostContract.CANCEL_TOUCH&&code!=ToolHostContract.VOLUME_OBSERVE&&code!=ToolHostContract.SCROLL&&code!=ToolHostContract.SHOW_IME_PICKER&&code!=ToolHostContract.ENTER_ONE_HANDED&&code!=ToolHostContract.RUN_SYSTEM_CONTROL&&code!=ToolHostContract.SCREENSHOT_FOR_TASK)return super.onTransact(code,data,reply,flags);
         if(Binder.getCallingUid()!=hostUid)throw new SecurityException("Tool lease owner only");
         data.enforceInterface(ToolHostContract.CONTROL_DESCRIPTOR);
         if(code==ToolHostContract.VOLUME_OBSERVE){ResultReceiver callback=data.readTypedObject(ResultReceiver.CREATOR);data.enforceNoDataAvail();NativeVolumeState.watch(this,callback,()->!disposed);if(reply!=null)reply.writeNoException();return true;}
@@ -45,7 +45,7 @@ final class ToolControls extends Binder {
         if(reply==null)return false;
         int action=code==ToolHostContract.GLOBAL_ACTION?data.readInt():0;
         boolean down=code==ToolHostContract.SCROLL&&data.readBoolean();
-        String expected=code==ToolHostContract.SCROLL?data.readString():null;
+        String expected=(code==ToolHostContract.SCROLL||code==ToolHostContract.SCREENSHOT_FOR_TASK)?data.readString():null;
         String controlId=code==ToolHostContract.RUN_SYSTEM_CONTROL?data.readString():null;
         String controlFocus=code==ToolHostContract.RUN_SYSTEM_CONTROL?data.readString():null;
         data.enforceNoDataAvail();
@@ -57,12 +57,21 @@ final class ToolControls extends Binder {
                 reply.writeNoException();reply.writeString(focus==null?"":focus.pkg());reply.writeString(focus==null?"":focus.key());
                 return true;
             }
+            if(code==ToolHostContract.SCREENSHOT_FOR_TASK){
+                boolean sent=usable&&expected!=null&&!expected.isEmpty()&&expected.equals(scene.focus().key())
+                        &&syncInputWindows()&&usable()&&expected.equals(scene.focus().key())
+                        &&input.trySystemKey(KeyEvent.KEYCODE_SYSRQ);
+                reply.writeNoException();reply.writeInt(sent?1:0);return true;
+            }
             if(code==ToolHostContract.RUN_SYSTEM_CONTROL){
                 if(!dev.edgeflow.BackendActions.isSystemControl(controlId))throw new IllegalArgumentException("Unknown system control");
                 if(usable&&!input.systemActions.supports(controlId))return false;
+                String origin=controlFocus==null||controlFocus.isEmpty()?scene.focus().key():controlFocus;
                 if(usable)new Handler(Looper.getMainLooper()).post(()->{
-                    if(!usable())return;
-                    String origin=scene.focus().key();
+                    if(!usable()||origin.isEmpty())return;
+                    if(!origin.equals(scene.focus().key())){
+                        android.widget.Toast.makeText(context,"前台窗口已变化，操作已取消",android.widget.Toast.LENGTH_SHORT).show();return;
+                    }
                     input.systemActions.run(controlId,controlFocus,()->usable()&&origin.equals(scene.focus().key()),refusal->{
                         if(refusal!=null&&usable())android.widget.Toast.makeText(context,refusal,android.widget.Toast.LENGTH_SHORT).show();
                     });
@@ -80,7 +89,7 @@ final class ToolControls extends Binder {
                 reply.writeNoException();reply.writeInt(sent?1:0);return true;
             }
             if(code==ToolHostContract.SCROLL){
-                boolean sent=usable&&input.scroll!=null&&input.scroll.send(context,expected,down,null);
+                boolean sent=usable&&input.scroll!=null&&syncInputWindows()&&usable()&&input.scroll.send(context,expected,down,null);
                 reply.writeNoException();reply.writeInt(sent?1:0);return true;
             }
             boolean accepted=false;
@@ -97,6 +106,18 @@ final class ToolControls extends Binder {
             reply.writeNoException();reply.writeInt(accepted?1:0);return true;
         }catch(ReflectiveOperationException|RuntimeException failure){reply.writeException(new IllegalStateException("Tool control unavailable",failure));return true;}
         finally{Binder.restoreCallingIdentity(identity);}
+    }
+    /** Called on a Binder worker, after the app has dismissed its window. */
+    private boolean syncInputWindows(){
+        try{
+            Object wm=Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null);
+            Class.forName("android.view.IWindowManager").getMethod("syncInputTransactions",boolean.class).invoke(wm,false);
+            return true;
+        }catch(ClassNotFoundException|NoSuchMethodException unsupported){
+            return true; // Older firmware retains the app-side exit delay and foreground checks.
+        }catch(ReflectiveOperationException|RuntimeException|LinkageError failure){
+            android.util.Log.w("CHOTools","Input window synchronization unavailable",failure);return false;
+        }
     }
     private boolean usable(){return !disposed&&active.getAsBoolean()&&context.getSystemService(PowerManager.class).isInteractive()&&!context.getSystemService(KeyguardManager.class).isKeyguardLocked();}
     void cancelTouch(){long id=touching;if(id==0)return;touching=0;try{lease.cancelTouch(id);}catch(RemoteException|RuntimeException failure){android.util.Log.w("CHOTouch","Touch cancellation unavailable",failure);}}
