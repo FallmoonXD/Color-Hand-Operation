@@ -167,13 +167,13 @@ final class NativeInputSession implements AutoCloseable {
         if(!active||mapped==null)return; // Updates never arm or extend a session.
         if(!profile.enabled()||scene.accessibilityInput()){close("configuration-disabled");return;}
         if(mapped.profile.same(profile))return;
-        if(mapped.tracking())contactCancel="configuration-update";handler.removeCallbacks(longCheck);mapped.reset();
+        NativeVolumeState.finishContact(false);if(mapped.tracking())contactCancel="configuration-update";handler.removeCallbacks(longCheck);mapped.reset();
         if(tools!=null)tools.close();
         mapped=new MappedGestureSession(profile,scene.area(),density,claimDistance,id->trialContact||supported(id));
         if(feedback!=null)feedback.update(profile);emit();
     }
     void settingsPreview(android.os.IBinder owner,Bundle regions,Bundle colors){if(feedback!=null)feedback.settingsPreview(owner,regions,colors);}
-    void cancelContact(){if(mapped!=null){if(mapped.tracking())contactCancel="explicit-cancel";mapped.cancel();}handler.removeCallbacks(longCheck);if(feedback!=null)feedback.clear();}
+    void cancelContact(){NativeVolumeState.finishContact(false);if(mapped!=null){if(mapped.tracking())contactCancel="explicit-cancel";mapped.cancel();}handler.removeCallbacks(longCheck);if(feedback!=null)feedback.clear();}
     private void reportTrial(MappedGestureSession.Trial value){
         if(trial==null||value==null)return;Bundle b=new Bundle();b.putString("trial_event","result");b.putString("handle",value.handle());b.putInt("kind",value.kind());b.putString("direction",value.direction());b.putString("action",value.action());b.putString("source",value.source());b.putString("reason",value.reason());b.putFloat("distance",value.distance()/density);b.putFloat("short_distance",value.shortDistance()/density);b.putFloat("long_distance",value.longDistance()==Float.MAX_VALUE?Float.MAX_VALUE:value.longDistance()/density);b.putLong("duration",value.duration());b.putLong("elapsed",value.elapsed());b.putFloat("angle",value.angle());trial.send(trialOwner,b);
     }
@@ -189,7 +189,10 @@ final class NativeInputSession implements AutoCloseable {
         if(feedback!=null)feedback.progress(mapped.feedback(),mapped.owned(),trialContact);
         MappedGestureSession.Action action=mapped.poll(now);
         if(trialContact){if(action!=null){reportTrial(mapped.report(action.longer()?2:1,now));if(feedback!=null)feedback.release();}}
-        else performMapped(action);
+        else {
+            if(action!=null)NativeVolumeState.finishContact(MappedGestureSession.isVolume(action.id()));
+            performMapped(action);
+        }
         long delay=mapped.pending(now);
         if(active&&delay>0)handler.postDelayed(longCheck,delay);
     }
@@ -304,10 +307,10 @@ final class NativeInputSession implements AutoCloseable {
         if(api.displayId(motion)!=Display.DEFAULT_DISPLAY){mapped.cancel();handler.removeCallbacks(longCheck);if(feedback!=null)feedback.clear();return handled;}
         if(action!=MotionEvent.ACTION_DOWN&&!mapped.tracking())return handled;
         contactEvent=action;contactTime=motion.getEventTime();
-        if(action==MotionEvent.ACTION_CANCEL){contactCancel="system-cancel";if(trialContact&&trial!=null)trial.event(trialOwner,"cancel",null);if(!trialContact&&tools!=null)tools.motion(action,0,0);mapped.reset();handler.removeCallbacks(longCheck);if(feedback!=null)feedback.release();emit();return handled;}
-        if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_POINTER_UP){contactCancel="multi-touch";if(trialContact&&trial!=null)trial.event(trialOwner,"cancel",null);mapped.cancel();handler.removeCallbacks(longCheck);if(feedback!=null)feedback.release();return handled;}
+        if(action==MotionEvent.ACTION_CANCEL){NativeVolumeState.finishContact(false);contactCancel="system-cancel";if(trialContact&&trial!=null)trial.event(trialOwner,"cancel",null);if(!trialContact&&tools!=null)tools.motion(action,0,0);mapped.reset();handler.removeCallbacks(longCheck);if(feedback!=null)feedback.release();emit();return handled;}
+        if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_POINTER_UP){NativeVolumeState.finishContact(false);contactCancel="multi-touch";if(trialContact&&trial!=null)trial.event(trialOwner,"cancel",null);mapped.cancel();handler.removeCallbacks(longCheck);if(feedback!=null)feedback.release();return handled;}
         SystemScene.Focus focus=scene.focus();boolean allowed=mappedEligible(focus);
-        if(!allowed){if(mapped.tracking())contactCancel="input-scene:"+SystemScene.flags;mapped.cancel();handler.removeCallbacks(longCheck);if(feedback!=null)feedback.clear();return handled;}
+        if(!allowed){NativeVolumeState.finishContact(false);if(mapped.tracking())contactCancel="input-scene:"+SystemScene.flags;mapped.cancel();handler.removeCallbacks(longCheck);if(feedback!=null)feedback.clear();return handled;}
         if(action==MotionEvent.ACTION_DOWN){
             contactCancel=contactEnd="";
             handler.removeCallbacks(longCheck);
@@ -319,9 +322,10 @@ final class NativeInputSession implements AutoCloseable {
                 edgeStarts++;if(feedback!=null)feedback.begin(mapped.feedback(),focus.key());
                 if(registered)trial.event(trialOwner,"begin",mapped.feedback().handle());
             }
+            if(NativeVolumeState.tracksOutside())NativeVolumeState.beginContact(motion.getEventTime(),!trialContact&&mapped.canAdjustVolume());
         }else if(action==MotionEvent.ACTION_MOVE){
             mapped.move(motion.getPointerId(0),motion.getPointerCount(),motion.getRawX(),motion.getRawY(),motion.getEventTime(),focus.key(),allowed);
-            if(!mapped.rejection().isEmpty())contactCancel=mapped.rejection();
+            if(!mapped.rejection().isEmpty()){contactCancel=mapped.rejection();NativeVolumeState.finishContact(false);}
             advanceMapped(motion.getEventTime());
         }else if(action==MotionEvent.ACTION_UP){
             handler.removeCallbacks(longCheck);
@@ -330,6 +334,7 @@ final class NativeInputSession implements AutoCloseable {
             if(feedback!=null)feedback.progress(mapped.feedback(),mapped.owned());
             MappedGestureSession.Trial diagnostic=mapped.report(0,motion.getEventTime());
             MappedGestureSession.Action result=mapped.end(motion.getPointerId(0),motion.getRawX(),motion.getRawY(),motion.getEventTime(),focus.key(),allowed);
+            NativeVolumeState.finishContact(result!=null&&MappedGestureSession.isVolume(result.id()));
             contactEnd=result!=null?"action":diagnostic==null?"not-tracking":diagnostic.reason()+" distance="+diagnostic.distance()+" elapsed="+diagnostic.elapsed();
             // Finish the original input before injecting a navigation key.
             MappedGestureSession owner=mapped;
@@ -400,7 +405,7 @@ final class NativeInputSession implements AutoCloseable {
     void close(String why) {
         if(closed)return;
         closed=true;
-        active=false;reason=why;decisions.reset();handler.removeCallbacks(expiry);
+        NativeVolumeState.finishContact(false);active=false;reason=why;decisions.reset();handler.removeCallbacks(expiry);
         if(mapped!=null)mapped.reset();handler.removeCallbacks(longCheck);
         if(feedback!=null)feedback.close();
         if(tools!=null){if(sharedTools&&"display-changed".equals(why))tools.geometryChanging();else tools.close();}

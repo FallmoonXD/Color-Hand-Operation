@@ -185,6 +185,7 @@ public final class LspToolHostService extends Service implements replica.Overlay
         });
     }
     private void controlMessage(String text){main.post(()->android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_SHORT).show());}
+    @Override public String foregroundTask(){return foreground(control,true);}
     @Override public String foregroundPackage(){return foreground(control,false);}
     private String foreground(IBinder owner,boolean taskKey){
         if(owner==null)return "";

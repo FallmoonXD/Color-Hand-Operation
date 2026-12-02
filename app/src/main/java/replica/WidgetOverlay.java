@@ -35,6 +35,7 @@ public final class WidgetOverlay {
     private ColorMotion motion;
     private float[] anchor;
     private boolean closing, removed;
+    private Runnable afterClose;
 
     private WidgetOverlay(Context service, float[] anchor) {
         this.anchor = anchor.clone();
@@ -52,7 +53,7 @@ public final class WidgetOverlay {
                 throw failure;
             }
             remove();
-        },this::remove);
+        },this::close);
         dialog.setOnDismissListener(d -> remove());
     }
 
@@ -94,17 +95,34 @@ public final class WidgetOverlay {
 
     public static void dismissForDisplayChange(){if(current!=null)current.remove();}
     public static void dismissAll(){pendingSetup=null;dismissForDisplayChange();}
-    public static boolean isShowing(){return current!=null&&!current.removed&&current.dialog.isShowing();}
+    public static boolean isShowing(){return current!=null&&!current.closing&&!current.removed&&current.dialog.isShowing();}
+    public static boolean hasWindow(){return current!=null&&!current.removed;}
+    public static boolean closeBeforeNext(Runnable next, boolean anotherWidgetRequest) {
+        if(!anotherWidgetRequest)pendingSetup=null;
+        WidgetOverlay owner = current;
+        if (owner == null || owner.removed || (anotherWidgetRequest && !owner.closing && owner.panel.hasEditor())) return false;
+        owner.afterClose = next;
+        owner.close();
+        return true;
+    }
+
     private void back() { if (!closing && !panel.backInEditor()) close(); }
     private void outside() { if (!panel.dismissMenuOnOutside()&&!panel.hasEditor()) close(); }
     private void close() {
         if (closing || removed) return;
         closing = true;
-        if (motion == null) remove(); else motion.exit(this::remove);
+        Runnable finish = () -> {
+            if (removed) return;
+            Runnable next = afterClose;
+            remove();
+            if (next != null) next.run();
+        };
+        if (motion == null) finish.run(); else motion.exit(finish);
     }
     private void remove() {
         if (removed) return;
         removed = true;
+        afterClose = null;
         if (current == this) current = null;
         if (motion != null) motion.cancel();
         try { panel.close(); } finally { dialog.dismiss(); }

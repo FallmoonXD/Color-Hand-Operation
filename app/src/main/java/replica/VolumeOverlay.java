@@ -36,7 +36,11 @@ public final class VolumeOverlay {
  private final long openedAt=SystemClock.uptimeMillis();
  private long entranceEndsAt;
  private boolean triedAudio,observingAudio;
- private boolean nativeTracked;
+ private boolean nativeTracked,coordinatedOutside,contactPending,keepContact;
+ private long contactTime=-1,outsideTime=-1;
+ private final Runnable outsideFallback=()->{
+  if(outsideTime!=-1&&(outsideTime!=contactTime||!contactPending))dismiss();
+ };
  private final Runnable idleTimeout=this::onCompactIdle;
  private final BroadcastReceiver volumeChanges=new BroadcastReceiver(){
   @Override public void onReceive(Context c,Intent intent){armCompactTimeout();}
@@ -116,7 +120,13 @@ public final class VolumeOverlay {
 
  private void nativeVolumeChanged(android.os.Bundle state){
   if(removed||closing||state==null)return;
-  if(!state.getBoolean("available")){dismiss();return;}
+  if(state.containsKey("volume_contact")){
+   contactTime=state.getLong("volume_contact");contactPending=state.getBoolean("pending");keepContact=state.getBoolean("keep");
+   if(outsideTime==contactTime)resolveOutside();
+   return;
+  }
+  coordinatedOutside=state.getBoolean("coordinated_outside");
+  if(!state.getBoolean("available")){armFallback(3000);return;}
   if(state.getBoolean("expanded")||state.getBoolean("dismissing")){dismiss();return;}
   if(state.getBoolean("showing")){nativeTracked=true;handler.removeCallbacks(fallbackTimeout);}
   else if(nativeTracked)dismiss();
@@ -227,8 +237,18 @@ public final class VolumeOverlay {
  }
  private boolean outsideTouch(MotionEvent event){
   if(event.getActionMasked()!=MotionEvent.ACTION_OUTSIDE)return false;
-  dismiss();
+  if(coordinatedOutside){
+   outsideTime=event.getEventTime();
+   handler.removeCallbacks(outsideFallback);
+   if(outsideTime==contactTime)resolveOutside();else handler.postDelayed(outsideFallback,64);
+  }else dismiss();
   return true;
+ }
+ private void resolveOutside(){
+  handler.removeCallbacks(outsideFallback);
+  if(contactPending)return;
+  outsideTime=-1;
+  if(!keepContact)dismiss();
  }
  private void windowAlpha(float alpha){
   if(removed)return;

@@ -34,6 +34,7 @@ public final class ActionExecutor {
  private static final ExecutorService WORK=Executors.newSingleThreadExecutor();
  private static CameraManager torchManager;private static CameraManager.TorchCallback torchCallback;private static String torchId;private static boolean torchOn,torchReady,torchPending;private static Runnable torchTimeout;
  private static final ArrayList<AlertDialog> DIALOGS=new ArrayList<>();private static int dialogGeneration,lifecycleGeneration;
+ private static long actionRequest;
  public static String title(String id){
   for(int i=0;i<IDS.length;i++)if(IDS[i].equals(id))return TITLES[i];
   if(LauncherLayout.isFolderAction(id))return "快速启动文件夹";
@@ -61,6 +62,7 @@ public final class ActionExecutor {
   float[] points=anchor==null?replica.NativeState.defaultGesture(c):anchor.clone();
   if(Looper.myLooper()!=Looper.getMainLooper()){MAIN.post(()->execute(c,id,points,preferSystem));return;}
   try{
+   long requestId=++actionRequest;
    // The focused window must still exist when Android delivers Back.
    if(id.equals("back")){
     if(!replica.WidgetOverlay.handleBack()&&!replica.ToolsOverlay.handleBack())
@@ -68,7 +70,25 @@ public final class ActionExecutor {
     return;
    }
    boolean folder=LauncherLayout.isFolderAction(id);
-   preparePanel(folder?"quick_launcher":id);
+   String panelId=folder?"quick_launcher":id;
+   if(replacesPanel(panelId)){
+    boolean modal=id.equals("quick_tools")||id.equals("widgets");
+    if(modal&&(replica.ToolsOverlay.hasWindow()||replica.WidgetOverlay.hasWindow())){
+     int generation=lifecycleGeneration;
+     ToolActionHost host=ToolActionHost.find(c);
+     String task=host==null?null:host.foregroundTask();
+     Runnable next=()->{
+      if(generation!=lifecycleGeneration||requestId!=actionRequest)return;
+      if(host==null||(!task.isEmpty()&&task.equals(host.foregroundTask())))execute(c,id,points,preferSystem);
+     };
+     if(replica.ToolsOverlay.closeBeforeNext(next)||replica.WidgetOverlay.closeBeforeNext(next,id.equals("widgets")))return;
+    }else if(!modal){
+     // Volume adjustments and other actions remain independent while the old panel animates away.
+     replica.ToolsOverlay.closeBeforeNext(null);
+     replica.WidgetOverlay.closeBeforeNext(null,false);
+    }
+    preparePanel(panelId);
+   }
    if(!id.equals("quick_launcher"))QuickLauncherOverlay.dismissAll();
    if(!id.equals("task_switcher"))TaskSwitcherOverlay.dismissAll();
    if(!id.equals("keyboard_shortcuts"))KeyboardShortcutsOverlay.dismissAll();
@@ -152,8 +172,19 @@ public final class ActionExecutor {
    }
   }catch(Exception e){android.util.Log.e("EdgeActions",id,e);message(c,title(id)+"暂不可用："+e.getClass().getSimpleName());}
  }
- private static void preparePanel(String id){switch(id){case "quick_tools":case "widgets":case "quick_launcher":case "task_switcher":case "virtual_touchpad":case "navigation_panel":case "keyboard_shortcuts":case "app_launcher":case "screen_timeout":case "volume_up":case "volume_down":case "sidebar":case "screen_magnifier":case "screen_free_move":
-   replica.ToolsOverlay.dismissAll();if(!id.equals("volume_up")&&!id.equals("volume_down"))replica.VolumeOverlay.close();QuickLauncherOverlay.dismissAll();TaskSwitcherOverlay.dismissAll();KeyboardShortcutsOverlay.dismissAll();ScreenMoveOverlay.dismissAll();ShortcutPicker.dismissAll();if(!id.equals("widgets")){replica.WidgetOverlay.dismissAll();replica.WidgetActivity.dismissAll();}break;default:break;}}
+ private static boolean replacesPanel(String id){
+  return switch(id){
+   case "quick_tools","widgets","quick_launcher","task_switcher","virtual_touchpad","navigation_panel","keyboard_shortcuts",
+        "app_launcher","screen_timeout","volume_up","volume_down","sidebar","screen_magnifier","screen_free_move"->true;
+   default->false;
+  };
+ }
+ private static void preparePanel(String id){
+  if(!id.equals("volume_up")&&!id.equals("volume_down"))replica.VolumeOverlay.close();
+  QuickLauncherOverlay.dismissAll();TaskSwitcherOverlay.dismissAll();KeyboardShortcutsOverlay.dismissAll();
+  ScreenMoveOverlay.dismissAll();ShortcutPicker.dismissAll();
+  if(!id.equals("widgets"))replica.WidgetActivity.dismissAll();
+ }
  private static void magnify(AccessibilityService service, float[] anchor) {
   AccessibilityService.MagnificationController controller = service.getMagnificationController();
   android.accessibilityservice.MagnificationConfig current = controller.getMagnificationConfig();

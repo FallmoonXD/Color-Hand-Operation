@@ -25,11 +25,11 @@ final class PanelOutsideTouch {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             outside = isOutside(decor, event);
+            if (outside) dismiss.run();
         }
         if (!outside) return false;
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             outside = false;
-            if (action == MotionEvent.ACTION_UP) dismiss.run();
         }
         return true;
     }

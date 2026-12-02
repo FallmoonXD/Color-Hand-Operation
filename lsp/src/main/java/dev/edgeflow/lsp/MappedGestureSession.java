@@ -51,6 +51,15 @@ final class MappedGestureSession {
                 &&(!profile.flag(handle+"_long_enabled",true)||!GestureAngles.read(profile.values,true).accepts(recognizer.angle()))){rejection="vertical-intent";cancel();return false;}
         return wantsClaim(now);
     }
+    boolean canAdjustVolume(){
+        if(handle==null||cancelled)return false;
+        for(String direction:new String[]{"straight","up","down"}){
+            if(isVolume(profile.action(pkg,handle,direction,false)))return true;
+            if(profile.flag(handle+"_long_enabled",true)&&isVolume(profile.action(pkg,handle,direction,true)))return true;
+        }
+        return false;
+    }
+    static boolean isVolume(String id){return "volume_up".equals(id)||"volume_down".equals(id);}
     boolean wantsClaim(long now){
         if(!tracking()||cancelled||owned||recognizer.isFired())return false;
         boolean longer=!profile.flag("quick_action_short",false)&&recognizer.isLongDistanceReached()&&recognizer.elapsed(now)>=recognizer.durationThreshold();

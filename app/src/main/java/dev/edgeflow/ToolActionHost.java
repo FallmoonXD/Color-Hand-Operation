@@ -7,6 +7,7 @@ import android.content.ContextWrapper;
 public interface ToolActionHost {
     boolean globalAction(int action);
     String foregroundPackage();
+    String foregroundTask();
     void showInputMethodPicker();
     void enterOneHandedMode();
     Runnable prepareSystemControl(String id,Runnable compatibility);

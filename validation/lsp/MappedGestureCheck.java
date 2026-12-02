@@ -11,7 +11,22 @@ public final class MappedGestureCheck {
     static boolean begin(MappedGestureSession s,float x,float y){return s.begin(0,x,y,1000,"test.app","1:test.app/Main",true);}
     static boolean move(MappedGestureSession s,float x,float y,long now){return s.move(0,1,x,y,now,"1:test.app/Main",true);}
     static MappedGestureSession.Action end(MappedGestureSession s,float x,float y,long now){return s.end(0,x,y,now,"1:test.app/Main",true);}
+    private static void volumeContactChecks(){
+        Map<String,Object> p=base();
+        p.put("action_right_up_short","volume_up");p.put("left_long_enabled",false);
+        p.put("action_left_down_long","volume_down");
+        MappedGestureSession s=session(p);
+        ok(begin(s,10,1000)&&!s.canAdjustVolume(),"disabled long volume binding does not hold an outside tap");
+        ok(begin(s,990,1000)&&s.canAdjustVolume(),"diagonal volume mapping qualifies the correct edge");
+        p.put("app_override/test.app/action_right_up_short","back");
+        s=session(p);ok(begin(s,990,1000)&&!s.canAdjustVolume(),"app override removes the volume candidate");
+        p.put("left_long_enabled",true);s=session(p);
+        ok(begin(s,10,1000)&&s.canAdjustVolume(),"enabled long volume mapping qualifies");
+        s.cancel();ok(!s.canAdjustVolume(),"canceled contact releases the volume panel");
+        ok(!begin(s,500,1000)&&!s.canAdjustVolume(),"ordinary screen contact is not a volume gesture");
+    }
     public static void main(String[] args)throws Exception{
+        volumeContactChecks();
         for(String handle:GestureHandleConfig.IDS)for(String direction:new String[]{"up","straight","down"})for(boolean longer:new boolean[]{false,true}){
             Map<String,Object> p=base();for(String id:GestureHandleConfig.IDS)p.put(id+"_enabled",id.equals(handle));
             p.put(handle+"_long_enabled",true);p.put("quick_action_long",false);
