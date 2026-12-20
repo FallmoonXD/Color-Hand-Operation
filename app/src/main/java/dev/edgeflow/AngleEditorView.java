@@ -33,6 +33,7 @@ public final class AngleEditorView extends View {
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path=new Path();
     private final RectF circle=new RectF();
+    private final float[] drawnAngles=new float[4];
     private final AccessibilityNodeProvider nodes=new Nodes();
     private final int touchSlop;
     private float cx,cy,radius,footerTop,rowHeight,textSize,downX,downY;
@@ -51,17 +52,20 @@ public final class AngleEditorView extends View {
     public void cancelDrag(){if(pointer<0&&drag.active()<0)return;int index=drag.active();drag.cancel();endTouch();if(index>=0&&listener!=null){listener.onPreview(index,drag.value(index));listener.onCancel();}invalidate();}
     private float dp(float value){return value*getResources().getDisplayMetrics().density;}
     private int alpha(int color,int value){return (color&0x00ffffff)|(value<<24);}
-    private void typography(){textSize=14*getResources().getDisplayMetrics().scaledDensity;paint.setTypeface(ColorOsTheme.typeface(getContext(),500));paint.setTextSize(textSize);rowHeight=Math.max(dp(32),paint.getFontSpacing()+dp(10));}
-    private float desiredRadius(int width){typography();float labels=Math.max(paint.measureText("直线"),paint.measureText("140°"))+dp(12);return Math.max(dp(28),Math.min(dp(160),width-dp(64)-labels));}
+    private void typography(){textSize=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,14,getResources().getDisplayMetrics());paint.setTypeface(ColorOsTheme.typeface(getContext(),500));paint.setTextSize(textSize);rowHeight=Math.max(dp(32),paint.getFontSpacing()+dp(10));}
+    private float desiredRadius(int width){float labels=Math.max(paint.measureText("直线"),paint.measureText("140°"))+dp(12);return Math.max(dp(28),Math.min(dp(160),width-dp(64)-labels));}
     private int columns(int width){return width>=2*(paint.measureText("下限 85°")+dp(24))?2:1;}
-    @Override protected void onMeasure(int widthSpec,int heightSpec){int width=resolveSize(Math.round(dp(340)),widthSpec);float r=desiredRadius(width);int cols=columns(width);int desired=Math.round(r*2+dp(32)+rowHeight*(4/cols)+dp(8));setMeasuredDimension(width,resolveSize(desired,heightSpec));}
+    @Override protected void onMeasure(int widthSpec,int heightSpec){typography();int width=resolveSize(Math.round(dp(340)),widthSpec);float r=desiredRadius(width);int cols=columns(width);int desired=Math.round(r*2+dp(32)+rowHeight*(4/cols)+dp(8));setMeasuredDimension(width,resolveSize(desired,heightSpec));}
     private void geometry(){typography();footerColumns=columns(getWidth());float footer=rowHeight*(4/footerColumns)+dp(8);radius=Math.max(1,Math.min(desiredRadius(getWidth()),(getHeight()-footer-dp(32))/2));cx=mirrored?getWidth()-dp(28):dp(28);cy=dp(16)+radius;footerTop=cy+radius+dp(16);circle.set(cx-radius,cy-radius,cx+radius,cy+radius);}
-    @Override protected void onSizeChanged(int w,int h,int ow,int oh){cancelDrag();super.onSizeChanged(w,h,ow,oh);geometry();}
+    @Override protected void onSizeChanged(int w,int h,int ow,int oh){cancelDrag();super.onSizeChanged(w,h,ow,oh);}
+    @Override protected void onLayout(boolean changed,int l,int t,int r,int b){super.onLayout(changed,l,t,r,b);geometry();}
     @Override protected void onConfigurationChanged(Configuration configuration){cancelDrag();super.onConfigurationChanged(configuration);requestLayout();invalidate();}
     private void sector(Canvas canvas,float from,float to,int color){paint.setColor(color);paint.setStyle(Paint.Style.FILL);float start=mirrored?180-to:from;canvas.drawArc(circle,start,to-from,true,paint);}
     private AngleEditorGeometry.Point point(int index,float degrees,float radial){return AngleEditorGeometry.point(cx,cy,radial,mirrored,index,degrees);}
     @Override protected void onDraw(Canvas canvas){
-        super.onDraw(canvas);geometry();int accent=ColorOsTheme.accent(getContext()),secondary=ColorOsTheme.secondary(getContext());float[] values=drag.values();
+        super.onDraw(canvas);int accent=ColorOsTheme.accent(getContext()),secondary=ColorOsTheme.secondary(getContext());
+        float[] values=drawnAngles;
+        for(int index=0;index<values.length;index++)values[index]=drag.value(index);
         sector(canvas,-90,90,alpha(secondary,ColorOsTheme.dark(getContext())?22:10));
         sector(canvas,-values[0],-values[1],alpha(accent,ColorOsTheme.dark(getContext())?54:24));
         sector(canvas,-values[1],values[2],alpha(accent,ColorOsTheme.dark(getContext())?30:13));
@@ -78,7 +82,7 @@ public final class AngleEditorView extends View {
         for(int index=0;index<4;index++){
             int column=index%footerColumns,row=index/footerColumns;float left=dp(12)+column*(getWidth()-dp(24))/footerColumns;
             paint.setColor(index==selected?accent:secondary);String text=SHORT_NAMES[index]+" "+Math.round(values[index])+"°";
-            canvas.drawText(text,left,footerTop+row*rowHeight+(rowHeight-paint.getFontMetrics().ascent-paint.getFontMetrics().descent)/2,paint);
+            canvas.drawText(text,left,footerTop+row*rowHeight+(rowHeight-paint.ascent()-paint.descent())/2,paint);
         }
     }
     private void drawDirection(Canvas canvas,int direction,int color,float[] values){
@@ -87,7 +91,7 @@ public final class AngleEditorView extends View {
         paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(1.4f));paint.setStrokeCap(Paint.Cap.ROUND);paint.setColor(alpha(color,145));canvas.drawLine(x1,y1,x2,y2,paint);
         float arrow=dp(5);path.reset();path.moveTo(x2-dx*arrow-dy*arrow*.65f,y2-dy*arrow+dx*arrow*.65f);path.lineTo(x2,y2);path.lineTo(x2-dx*arrow+dy*arrow*.65f,y2-dy*arrow-dx*arrow*.65f);canvas.drawPath(path,paint);paint.setStrokeCap(Paint.Cap.BUTT);paint.setStyle(Paint.Style.FILL);
         float labelX=mirrored?cx-radius-dp(16):cx+radius+dp(16),labelY=cy+direction*radius*.65f;paint.setTextAlign(mirrored?Paint.Align.RIGHT:Paint.Align.LEFT);paint.setTextSize(textSize);paint.setColor(color);
-        canvas.drawText(direction<0?"向上":direction>0?"向下":"直线",labelX,labelY-paint.getFontMetrics().descent,paint);
+        canvas.drawText(direction<0?"向上":direction>0?"向下":"直线",labelX,labelY-paint.descent(),paint);
         float width=direction<0?values[0]-values[1]:direction>0?values[3]-values[2]:values[1]+values[2];paint.setColor(ColorOsTheme.tertiary(getContext()));paint.setTextSize(textSize*.85f);canvas.drawText(Math.round(width)+"°",labelX,labelY+paint.getFontSpacing()+dp(3),paint);
     }
     private int hit(float x,float y){return AngleEditorGeometry.hit(x,y,cx,cy,radius,mirrored,drag.values(),dp(24),dp(9));}
@@ -98,7 +102,7 @@ public final class AngleEditorView extends View {
         if(pointer<0)return false;int pointerIndex=event.findPointerIndex(pointer);
         if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||pointerIndex<0){cancelDrag();return true;}
         if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP){float x=event.getX(pointerIndex),y=event.getY(pointerIndex);if(Math.hypot(x-downX,y-downY)>touchSlop)moved=true;if(moved&&drag.update(angle(x,y,drag.active()))){if(listener!=null)listener.onPreview(drag.active(),drag.value(drag.active()));invalidate();}
-            if(action==MotionEvent.ACTION_UP){int index=drag.active();boolean changed=drag.changed();float value=drag.value(index);drag.commit();endTouch();performClick();if(changed&&listener!=null)listener.onCommit(index,value);if(changed)accessibilityEvent(index,AccessibilityEvent.TYPE_VIEW_SELECTED);}return true;}
+            if(action==MotionEvent.ACTION_UP){int index=drag.active();boolean changed=drag.changed();float value=drag.value(index);drag.commit();endTouch();performClick();if(changed){if(listener!=null)listener.onCommit(index,value);ColorOsTheme.selectionFeedback(this);accessibilityEvent(index,AccessibilityEvent.TYPE_VIEW_SELECTED);}}return true;}
         return true;
     }
     private void endTouch(){pointer=-1;moved=false;if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(false);invalidate();}

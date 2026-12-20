@@ -30,7 +30,8 @@ public final class ColorSlider extends SeekBar {
         setMinHeight(Math.round(dp(36)));setMinimumHeight(Math.round(dp(48)));setPadding(Math.round(dp(14)),0,Math.round(dp(14)),0);
         enlarge=new ColorControlMotion(this,0);thumbEnlarge=new ColorControlMotion(this,0);texture=new ColorControlMotion(this,0);cover=new ColorControlMotion(this,1);progress=new ColorControlMotion(this,fraction());
         super.setOnSeekBarChangeListener(new OnSeekBarChangeListener(){
-            public void onProgressChanged(SeekBar bar,int value,boolean fromUser){if(progress!=null){if(fromUser&&tracking)progress.snap(fraction());else progress.animate(fraction(),.3f,0);}if(client!=null)client.onProgressChanged(ColorSlider.this,value,fromUser);}
+            public void onProgressChanged(SeekBar bar,int value,boolean fromUser){if(progress!=null){if(fromUser&&tracking)progress.snap(fraction());else progress.animate(fraction(),.3f,0);}if(fromUser&&tracking&&!touchCancelled&&(value==getMin()||value==getMax()))ColorOsTheme.limitFeedback(ColorSlider.this);
+                if(client!=null)client.onProgressChanged(ColorSlider.this,value,fromUser);}
             public void onStartTrackingTouch(SeekBar bar){tracking=true;enlarge.animate(1,.5f,0);thumbEnlarge.animate(1,.5f,.3f);texture.animate(1,.3f,0);cover.animate(0,.5f,0);if(progress!=null)progress.snap(fraction());if(client!=null)client.onStartTrackingTouch(ColorSlider.this);}
             public void onStopTrackingTouch(SeekBar bar){tracking=false;if(client!=null)client.onStopTrackingTouch(ColorSlider.this);}
         });

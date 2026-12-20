@@ -2,6 +2,10 @@ package dev.edgeflow;
 
 public final class PowerMenuCapabilityCheck {
     public static void main(String[] args){
+        for(String id:new String[]{"quick_launcher","folder:example","folder:旧版/常用"})
+            if(!ToolHostContract.followsGesture(id))throw new AssertionError("Missing glide target "+id);
+        for(String id:new String[]{"quick_tools","edit_launcher","folder:","widgets","volume_up","wifi","back"})
+            if(ToolHostContract.followsGesture(id))throw new AssertionError("Unneeded tool motion "+id);
         var subset=new BackendActions.Capabilities(false,false,false,false,false,false,java.util.Set.of("wifi","previous_app","not_a_control"));
         if(!subset.nativeAction("wifi")||!subset.nativeAction("previous_app")||subset.nativeAction("bluetooth")
                 ||subset.nativeAction("not_a_control")||!subset.supported("bluetooth")||BackendActions.isSystemControl("close_app"))

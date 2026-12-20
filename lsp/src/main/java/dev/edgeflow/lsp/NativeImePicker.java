@@ -19,7 +19,7 @@ final class NativeImePicker {
     }
 
     static NativeImePicker resolve(Context context) {
-        if (!BackendIdentity.PKR110_BUILD.equals(Build.FINGERPRINT)
+        if (!BackendIdentity.verifiedFirmware(Build.FINGERPRINT)
                 || context.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") != PackageManager.PERMISSION_GRANTED
                 || context.checkSelfPermission("android.permission.INTERACT_ACROSS_USERS_FULL") != PackageManager.PERMISSION_GRANTED)
             return null;

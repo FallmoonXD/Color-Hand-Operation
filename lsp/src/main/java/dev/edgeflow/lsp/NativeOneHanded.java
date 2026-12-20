@@ -21,7 +21,7 @@ final class NativeOneHanded {
     }
 
     static NativeOneHanded resolve(Context context) {
-        if (!BackendIdentity.PKR110_BUILD.equals(Build.FINGERPRINT)
+        if (!BackendIdentity.verifiedFirmware(Build.FINGERPRINT)
                 || context.checkSelfPermission("oplus.permission.OPLUS_COMPONENT_SAFE") != PackageManager.PERMISSION_GRANTED)
             return null;
         try {

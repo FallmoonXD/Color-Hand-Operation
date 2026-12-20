@@ -29,6 +29,7 @@ with zipfile.ZipFile(apk) as archive:
     assert archive.read('assets/licenses/libxposed-service.txt')==(ROOT/'lsp/src/main/assets/licenses/libxposed-service.txt').read_bytes()
     for name in ['Landroid/view/InputChannel;','Landroid/view/InputEventReceiver;','Landroid/app/TaskStackListener;']:assert name not in defined,name
     assert not any(name.startswith('Lio/github/libxposed/api/') for name in defined)
+    assert not any(name.startswith('Lkotlin/') for name in defined), 'Unexpected bundled Kotlin runtime'
     assert {'Ldev/edgeflow/GestureRecognizer;','Ldev/edgeflow/GestureAngles;','Ldev/edgeflow/lsp/ModuleEntry;'}.issubset(defined)
     if integrated:
         assert not {'Ldev/edgeflow/lsp/PilotActivity;','Ldev/edgeflow/lsp/RootProbe;'}.intersection(defined)

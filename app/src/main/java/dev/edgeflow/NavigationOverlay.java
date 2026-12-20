@@ -65,7 +65,7 @@ public final class NavigationOverlay {
   dialog.setOnDismissListener(d->remove());
   Window w=dialog.getWindow();w.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY);
   replica.OverlayWindowToken.apply(service,w);
-  Rail rail=new Rail(service);rail.setPadding(0,gutter,0,gutter);dialog.setContentView(rail);
+  Rail rail=new Rail(service,actions.length+1);rail.setPadding(0,gutter,0,gutter);dialog.setContentView(rail);
   replica.ToolsBackdrop backdrop=PanelStyle.controlsWindow(service,w,Math.min(24,Math.round(size/(2f*service.getResources().getDisplayMetrics().density))),true);
   ImageView grip=new NavigationGlyph(service,null,"关闭虚拟导航键",true);
   grip.setTooltipText("点按关闭，拖动调整高度");grip.setOnClickListener(v->dismiss());
@@ -103,10 +103,16 @@ public final class NavigationOverlay {
   android.graphics.Bitmap shadowBitmap;
   final android.graphics.Paint shadow=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
   final int sideInset,gripInset;
-  android.graphics.Rect[] shapes={};
-  Rail(android.content.Context c){
+  final android.graphics.Rect[] shapes;
+  private final android.graphics.Canvas shadows=new android.graphics.Canvas();
+  private final android.graphics.Paint tint=new android.graphics.Paint();
+  private boolean redraw;
+  Rail(android.content.Context c,int slots){
    super(c);setOrientation(VERTICAL);sideInset=PanelStyle.dp(c,6);gripInset=PanelStyle.dp(c,3);
-   shadow.setColor(0x44000000);shadow.setMaskFilter(new android.graphics.BlurMaskFilter(PanelStyle.dp(c,2),android.graphics.BlurMaskFilter.Blur.OUTER));
+   shapes=new android.graphics.Rect[slots];
+   for(int i=0;i<slots;i++)shapes[i]=new android.graphics.Rect();
+   // Preserve the original 0x44 alpha after blurring so the mask is rounded only once.
+   shadow.setColor(Color.BLACK);tint.setColor(0x44000000);shadow.setMaskFilter(new android.graphics.BlurMaskFilter(PanelStyle.dp(c,2),android.graphics.BlurMaskFilter.Blur.OUTER));
   }
   void addKey(View button,boolean grip,int slotSize,int height,int margin,replica.ToolsBackdrop backdrop){
    int y=grip?gripInset:sideInset;
@@ -126,26 +132,33 @@ public final class NavigationOverlay {
     button.setPadding(padding,padding,padding,padding);
    }else{int x=sideInset+gripInset;button.setPadding(x,sideInset,x,sideInset);}
   }
+  @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
+   super.onSizeChanged(w,h,oldW,oldH);redraw=true;
+   // The shadow is black. Store only its coverage, not three identical empty channels.
+   shadowBitmap=w>0&&h>0?android.graphics.Bitmap.createBitmap(w,h,android.graphics.Bitmap.Config.ALPHA_8):null;
+   if(shadowBitmap!=null)shadowBitmap.setDensity(android.graphics.Bitmap.DENSITY_NONE);
+   shadows.setBitmap(shadowBitmap);
+   if(shadowBitmap!=null)shadows.translate(0,PanelStyle.dp(getContext(),1));
+  }
   @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
-   super.onLayout(changed,l,t,r,b);android.graphics.Rect[] next=new android.graphics.Rect[getChildCount()];
-   for(int i=0;i<next.length;i++){
-    View v=getChildAt(i);android.graphics.Rect s=next[i]=new android.graphics.Rect(v.getLeft(),v.getTop(),v.getRight(),v.getBottom());
-    s.inset(Math.min(sideInset,Math.max(0,(s.width()-1)/2)),Math.min(i==0?gripInset:sideInset,Math.max(0,(s.height()-1)/2)));
+   super.onLayout(changed,l,t,r,b);
+   if(shadowBitmap==null)return;
+   for(int i=0;i<getChildCount();i++){
+    View v=getChildAt(i);android.graphics.Rect s=shapes[i];
+    int x=Math.min(sideInset,Math.max(0,(v.getWidth()-1)/2));
+    int y=Math.min(i==0?gripInset:sideInset,Math.max(0,(v.getHeight()-1)/2));
+    if(s.left==v.getLeft()+x&&s.top==v.getTop()+y&&s.right==v.getRight()-x&&s.bottom==v.getBottom()-y)continue;
+    s.set(v.getLeft()+x,v.getTop()+y,v.getRight()-x,v.getBottom()-y);redraw=true;
    }
-   if(java.util.Arrays.equals(shapes,next)&&shadowBitmap!=null&&shadowBitmap.getWidth()==getWidth()&&shadowBitmap.getHeight()==getHeight())return;
-   shapes=next;
-   if(getWidth()==0||getHeight()==0){shadowBitmap=null;return;}
-   // Cache only the soft outer shadow. A black shape punched out with clipOutPath leaves
-   // dark stair steps where it intersects the partially transparent glass rim.
-   shadowBitmap=android.graphics.Bitmap.createBitmap(getWidth(),getHeight(),android.graphics.Bitmap.Config.ARGB_8888);
-   shadowBitmap.setDensity(android.graphics.Bitmap.DENSITY_NONE);
-   android.graphics.Canvas shadows=new android.graphics.Canvas(shadowBitmap);
-   shadows.translate(0,PanelStyle.dp(getContext(),1));
-   for(android.graphics.Rect s:shapes){float radius=Math.min(s.width(),s.height())*.5f;
-    shadows.drawRoundRect(s.left,s.top,s.right,s.bottom,radius,radius,shadow);}
+   if(!redraw)return;
+   redraw=false;shadowBitmap.eraseColor(Color.TRANSPARENT);
+   for(android.graphics.Rect s:shapes){
+    float radius=Math.min(s.width(),s.height())*.5f;
+    shadows.drawRoundRect(s.left,s.top,s.right,s.bottom,radius,radius,shadow);
+   }
   }
   @Override public void draw(android.graphics.Canvas c){
-   if(shadowBitmap!=null)c.drawBitmap(shadowBitmap,0,0,null);
+   if(shadowBitmap!=null)c.drawBitmap(shadowBitmap,0,0,tint);
    super.draw(c);
   }
  }

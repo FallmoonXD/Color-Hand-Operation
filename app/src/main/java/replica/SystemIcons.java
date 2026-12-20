@@ -42,7 +42,16 @@ public final class SystemIcons {
   }
   return new InsetDrawable(raw(c,name),.18f);
  }
- public static synchronized Drawable raw(Context c,String name){
+ public static Drawable raw(Context c,String name){
+  Drawable result=load(c,name,0);
+  result.setTint(Color.WHITE);
+  return result;
+ }
+ static Drawable settings(Context c,String name,int fallback){
+  return load(c,"com.android.settings:"+name,fallback);
+ }
+ static synchronized void invalidate(){sources.clear();cache.clear();configuration=null;}
+ private static synchronized Drawable load(Context c,String name,int fallback){
   int separator=name.indexOf(':');
   String sourcePackage=separator<0?PACKAGE:name.substring(0,separator);
   String resourceName=separator<0?name:name.substring(separator+1);
@@ -51,11 +60,16 @@ public final class SystemIcons {
    cache.clear();sources.clear();configuration=new Configuration(now);
   }
   Drawable.ConstantState state=cache.get(name);
-  if(state!=null){Drawable d=state.newDrawable().mutate();d.setTint(Color.WHITE);return d;}
+  if(state!=null)return state.newDrawable().mutate();
   if(!sources.containsKey(sourcePackage)){
    Context source=null;
    try{source=c.createPackageContext(sourcePackage,0).createConfigurationContext(now);
     int theme=PACKAGE.equals(sourcePackage)?source.getResources().getIdentifier("Theme.SystemUI","style",sourcePackage):source.getApplicationInfo().theme;
+    if("com.android.settings".equals(sourcePackage)){
+     boolean night=(now.uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+     int style=source.getResources().getIdentifier(night?"AppBaseDarkTheme":"AppBaseTheme","style",sourcePackage);
+     if(style!=0)theme=style;
+    }
     if(theme!=0)source.setTheme(theme);
    }catch(Exception e){Log.w("ReplicaIcons","Resources unavailable: "+sourcePackage,e);}
    sources.put(sourcePackage,source);
@@ -67,13 +81,17 @@ public final class SystemIcons {
    if(id!=0)result=system.getDrawable(id).mutate();
   }catch(Exception e){Log.w("ReplicaIcons","Cannot load "+name,e);}
   if(result==null){
+   if(fallback!=0)return c.getDrawable(fallback).mutate();
    // Exact exported vector geometry from the reference firmware, for other ROMs.
    int id=c.getResources().getIdentifier("cos_"+resourceName,"drawable",c.getPackageName());
    result=c.getDrawable(id==0?dev.edgeflow.R.drawable.cos_status_bar_qs_footer_settings_icon_no_theme:id).mutate();
    Log.i("ReplicaIcons","fallback="+name);
   }else Log.i("ReplicaIcons","system="+name);
-  result.setTint(Color.WHITE);state=result.getConstantState();if(state!=null)cache.put(name,state);
-  return result;
+  state=result.getConstantState();
+  if(state==null)return result;
+  cache.put(name,state);
+  // The first caller may tint its copy immediately. Keep the cached source untouched.
+  return state.newDrawable().mutate();
  }
  public static Drawable control(Context c,String name){
   String nativeName;

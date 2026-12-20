@@ -22,7 +22,7 @@ public final class ColorSwitch extends CompoundButton {
     private float downX,downY,downPosition;
     private boolean dragging,aborted;
     private boolean dark;
-    private int accentColor,textColor,disabledColor;
+    private int accentColor,textColor,disabledColor,offColor;
     public ColorSwitch(Context c){this(c,null);}
     public ColorSwitch(Context c,AttributeSet attrs){this(c,attrs,0);}
     public ColorSwitch(Context c,AttributeSet attrs,int style){
@@ -32,7 +32,15 @@ public final class ColorSwitch extends CompoundButton {
         position=new ColorControlMotion(this,isChecked()?1:0);press=new ColorControlMotion(this,0);
         ColorOsTheme.watch(this,this::refreshTheme);
     }
-    private void refreshTheme(){dark=ColorOsTheme.dark(getContext());accentColor=ColorOsTheme.accent(getContext());textColor=ColorOsTheme.text(getContext());disabledColor=ColorOsTheme.disabled(getContext());setTextColor(textColor);setTypeface(ColorOsTheme.typeface(getContext(),400));invalidate();}
+    private void refreshTheme(){
+        Context context=getContext();
+        dark=ColorOsTheme.dark(context);
+        accentColor=ColorOsTheme.accent(context);
+        textColor=ColorOsTheme.text(context);
+        offColor=ColorOsTheme.controls(context);
+        disabledColor=ColorOsTheme.disabled(context);
+        setTextColor(textColor);setTypeface(ColorOsTheme.typeface(context,400));invalidate();
+    }
     @Override protected void onAttachedToWindow(){super.onAttachedToWindow();refreshTheme();}
     private float dp(float n){return n*density;}
     private boolean rtl(){return getLayoutDirection()==LAYOUT_DIRECTION_RTL;}
@@ -45,7 +53,7 @@ public final class ColorSwitch extends CompoundButton {
     private void geometry(){float cx=length()>0?(rtl()?getPaddingLeft()+dp(22):getWidth()-getPaddingRight()-dp(22)):(getPaddingLeft()+getWidth()-getPaddingRight())/2f;float cy=(getPaddingTop()+getHeight()-getPaddingBottom())/2f;track.set(cx-dp(22),cy-dp(12),cx+dp(22),cy+dp(12));}
     @Override protected void onDraw(Canvas canvas){
         super.onDraw(canvas);geometry();float p=ColorControlPhysics.clamp(position.value());
-        int off=dark?0xff757575:0xffe5e5e5,accent=accentColor;int color=blend(off,accent,p);
+        int accent=accentColor;int color=blend(offColor,accent,p);
         if(!isEnabled())color=isChecked()?disabledColor:(dark?0xff393939:0xfff2f2f2);
         paint.setStyle(Paint.Style.FILL);paint.setColor(color);canvas.drawRoundRect(track,dp(12),dp(12),paint);
         if(press.value()>0){paint.setColor(alpha(textColor,Math.round(13*ColorControlPhysics.clamp(press.value()))));canvas.drawRoundRect(track,dp(12),dp(12),paint);}
@@ -76,11 +84,22 @@ public final class ColorSwitch extends CompoundButton {
             if(!aborted&&!dragging&&Math.abs(dx)>slop){dragging=true;if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(true);}
             if(dragging)position.snap(ColorControlPhysics.clamp(downPosition+(rtl()?-dx:dx)/dp(20)));return true;
         }
-        if(action==MotionEvent.ACTION_UP){boolean committed=false;if(!aborted){if(dragging){boolean checked=position.value()>=.5f;setChecked(checked);moveChecked(isChecked(),.2f);committed=true;}else if(e.getX()>=0&&e.getX()<=getWidth()&&e.getY()>=0&&e.getY()<=getHeight()){performClick();committed=true;}}finishTouch(committed);return true;}
+        if(action==MotionEvent.ACTION_UP){boolean committed=false;if(!aborted){if(dragging){boolean checked=position.value()>=.5f;commitSelection(checked);moveChecked(isChecked(),.2f);committed=true;}else if(e.getX()>=0&&e.getX()<=getWidth()&&e.getY()>=0&&e.getY()<=getHeight()){performClick();committed=true;}}finishTouch(committed);return true;}
         return true;
     }
     private void finishTouch(boolean committed){pointer=-1;dragging=false;setPressed(false);if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(false);if(position!=null&&!committed)position.animate(isChecked()?1:0,.4f,.2f);if(press!=null)press.animate(0,.3f,0);}
-    @Override public boolean performClick(){return super.performClick();}
+    /** A settings row can delegate its click here without dispatching a second click sound. */
+    public void commitSelection(boolean checked){
+        if(!isEnabled()||isChecked()==checked)return;
+        setChecked(checked);
+        if(isChecked()==checked)ColorOsTheme.selectionFeedback(this);
+    }
+    @Override public boolean performClick(){
+        if(!isEnabled())return false;
+        boolean before=isChecked(),consumed=super.performClick();
+        if(before!=isChecked())ColorOsTheme.selectionFeedback(this);
+        return consumed;
+    }
     @Override protected void drawableStateChanged(){super.drawableStateChanged();if(press!=null)press.animate(isEnabled()&&isPressed()?1:0,.3f,0);}
     @Override public CharSequence getAccessibilityClassName(){return android.widget.Switch.class.getName();}
     @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info){super.onInitializeAccessibilityNodeInfo(info);info.setClassName(android.widget.Switch.class.getName());info.setCheckable(true);info.setChecked(isChecked());}

@@ -29,7 +29,7 @@ public final class ToolsSettingsActivity extends Activity {
   TextView hint=label("长按拖动排序，点击已添加的按钮可移除。\n最多添加 12 个，保存后应用到面板底部三排。",14,muted);hint.setPadding(dp(4),dp(4),dp(4),dp(16));content.addView(hint);
   LinearLayout heading=new LinearLayout(this);count=label("",16,text);heading.addView(count,new LinearLayout.LayoutParams(0,dp(48),1));heading.addView(button("恢复默认",()->{if(!saving){selected=ToolsConfig.defaults();render();}}));content.addView(heading);
   grid=new LinearLayout(this);grid.setOrientation(LinearLayout.VERTICAL);grid.setPadding(dp(6),dp(8),dp(6),dp(8));grid.setBackground(PanelStyle.shape(this,card,20));LinearLayout.LayoutParams gridParams=new LinearLayout.LayoutParams(-1,-2);gridParams.bottomMargin=dp(14);content.addView(grid,gridParams);
-  TextView section=label("可添加功能",14,muted);section.setTypeface(ColorOsTheme.typeface(this,500));section.setPadding(dp(6),dp(10),0,dp(8));content.addView(section);
+  TextView section=label("可添加功能",12,muted);section.setTypeface(ColorOsTheme.typeface(this,500));section.setPadding(dp(16),dp(10),dp(16),dp(8));content.addView(section);
   candidates=new LinearLayout(this);candidates.setOrientation(LinearLayout.VERTICAL);candidates.setPadding(dp(6),dp(8),dp(6),dp(8));candidates.setBackground(PanelStyle.shape(this,card,20));content.addView(candidates);
   TextView apps=button("添加应用快捷入口",this::chooseApp);LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-1,dp(56));ap.topMargin=dp(16);apps.setBackground(ColorDialogBuilder.touchBackground(this,card,20));content.addView(apps,ap);render();if(picking)openAppPage(query,appScroll,0);
  }

@@ -1,4 +1,9 @@
 plugins { id("com.android.application") }
+
+// AGP adds the Kotlin runtime even for this Java-only app. Keep the same runtime set as :lsp.
+configurations.matching { it.name == "debugRuntimeClasspath" || it.name == "releaseRuntimeClasspath" }
+    .configureEach { exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib") }
+
 android {
  namespace = "dev.edgeflow"
  compileSdk = 37
@@ -6,8 +11,8 @@ android {
   applicationId = "dev.edgeflow"
   minSdk = 33
   targetSdk = 35
-  versionCode = 30
-  versionName = "0.5.1"
+  versionCode = 32
+  versionName = "0.5.3"
  }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  sourceSets.getByName("main") {

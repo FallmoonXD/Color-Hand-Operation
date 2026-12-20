@@ -126,6 +126,7 @@ public class ColorDialogBuilder extends AlertDialog.Builder {
   private final java.util.IdentityHashMap<TextView,TextStyle> contentStyles=new java.util.IdentityHashMap<>();
   private final java.util.IdentityHashMap<View,int[]> flexible=new java.util.IdentityHashMap<>();
   private ColorMotion motion;private android.animation.ValueAnimator animator;private float reveal;
+  private final MotionHandoff opacityTrack=new MotionHandoff(),scaleTrack=new MotionHandoff();
   private boolean closing,finished,paused,deliveryPending,deliveryCancelled,measuring,allowCancel=true,outsideDismiss=true;
   private Runnable pendingAction;private int lastWidth=-1,lastHeight=-1,lastBottom=-1,lastLeft=-1;
   private android.app.Application.ActivityLifecycleCallbacks lifecycle;
@@ -381,14 +382,20 @@ public class ColorDialogBuilder extends AlertDialog.Builder {
    root.setScaleX(scale);root.setScaleY(scale);
   }
   private void animatePanel(boolean enter,Runnable done){
+   boolean interrupted=animator!=null&&animator.isRunning();
    if(animator!=null){animator.removeAllUpdateListeners();animator.removeAllListeners();animator.cancel();animator=null;}
    float start=reveal,end=enter?1:0,startScale=root.getScaleX(),endScale=enter?1:startScale;
    int distance=sheetDistance();
    if(!animations()){if(bottom)poseSheet(end,distance);else poseCenter(end,endScale);if(done!=null)done.run();return;}
-   animator=android.animation.ValueAnimator.ofFloat(0,1);animator.setDuration(bottom?ColorMotion.SHEET_MS:enter?ColorMotion.CENTER_IN_MS:ColorMotion.CENTER_OUT_MS);
-   animator.setInterpolator(enter?ColorMotion.ENTER:ColorMotion.EXIT);
-   animator.addUpdateListener(animation->{float t=(float)animation.getAnimatedValue(),value=start+(end-start)*t;
-    if(bottom)poseSheet(value,distance);else poseCenter(value,startScale+(endScale-startScale)*t);
+   long duration=bottom?ColorMotion.SHEET_MS:enter?ColorMotion.CENTER_IN_MS:ColorMotion.CENTER_OUT_MS;
+   android.animation.TimeInterpolator curve=enter?ColorMotion.ENTER:ColorMotion.EXIT;
+   opacityTrack.start(start,opacityTrack.velocity(),duration,interrupted);
+   scaleTrack.start(startScale,scaleTrack.velocity(),duration,interrupted);
+   animator=android.animation.ValueAnimator.ofFloat(0,1);animator.setDuration(duration);animator.setInterpolator(null);
+   animator.addUpdateListener(animation->{
+    float t=(float)animation.getAnimatedValue(),f=curve.getInterpolation(t);
+    float value=opacityTrack.sample(t*duration,start+(end-start)*f,0,1);
+    if(bottom)poseSheet(value,distance);else poseCenter(value,scaleTrack.sample(t*duration,startScale+(endScale-startScale)*f,0,1));
    });
    if(done!=null)animator.addListener(new android.animation.AnimatorListenerAdapter(){@Override public void onAnimationEnd(android.animation.Animator animation){done.run();}});animator.start();
   }

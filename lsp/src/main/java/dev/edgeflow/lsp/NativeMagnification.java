@@ -28,7 +28,7 @@ final class NativeMagnification {
     }
 
     static NativeMagnification resolve(Context context) {
-        if (!BackendIdentity.PKR110_BUILD.equals(Build.FINGERPRINT)
+        if (!BackendIdentity.verifiedFirmware(Build.FINGERPRINT)
                 || context.checkSelfPermission("android.permission.MANAGE_ACCESSIBILITY") != PackageManager.PERMISSION_GRANTED)
             return null;
         try {

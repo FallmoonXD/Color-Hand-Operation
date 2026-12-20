@@ -30,6 +30,7 @@ if ($listenerStart -lt 0) { throw 'Missing production slider listener' }
 $listenerEnd = $slider.IndexOf('});',$listenerStart) + 3
 $prefix = @'
 package replica;import android.view.MotionEvent;import android.widget.SeekBar;
+class ColorOsTheme{static void limitFeedback(SeekBar s){s.limits++;}}
 public final class ColorSlider extends SeekBar {
  private OnSeekBarChangeListener client;private boolean tracking,touchActive,touchCancelled;
  private final Motion enlarge=new Motion(),thumbEnlarge=new Motion(),texture=new Motion(),cover=new Motion(),progress=new Motion();
@@ -55,13 +56,15 @@ New-Item -ItemType Directory -Force -Path $motionChecks | Out-Null
 $slider = Get-Content -Raw (Join-Path $projectRoot 'app/src/main/java/replica/ColorSwitch.java')
 $prefix = @'
 package replica;import android.view.MotionEvent;import android.widget.CompoundButton;
+class ColorOsTheme{static void selectionFeedback(ColorSwitch s){if(s.isEnabled()&&s.isShown()&&s.isAttachedToWindow())s.feedback++;}}
 public final class ColorSwitch extends CompoundButton {
+ int feedback;
  final ColorControlMotion position=new ColorControlMotion(this,0),press=new ColorControlMotion(this,0);
  private int pointer=-1,slop=4;private float downX,downY,downPosition;private boolean dragging,aborted;
  private float dp(float value){return value;}private boolean rtl(){return false;}
 '@
 $code = $prefix
-foreach ($signature in @('public void setChecked(','private void moveChecked(','public void setEnabled(','public boolean onTouchEvent(','private void finishTouch(','public boolean performClick(','protected void drawableStateChanged(','public void jumpDrawablesToCurrentState(','protected void onDetachedFromWindow(')) { $code += (Extract-Body $signature) }
+foreach ($signature in @('public void setChecked(','private void moveChecked(','public void setEnabled(','public boolean onTouchEvent(','private void finishTouch(','public void commitSelection(','public boolean performClick(','protected void drawableStateChanged(','public void jumpDrawablesToCurrentState(','protected void onDetachedFromWindow(')) { $code += (Extract-Body $signature) }
 $code += '}'
 $extractedSwitch = Join-Path $motionChecks 'ColorSwitch.java'
 [System.IO.File]::WriteAllText($extractedSwitch,$code,[System.Text.UTF8Encoding]::new($false))

@@ -7,7 +7,7 @@
         <package android:name="com.android.launcher"/>
         <package android:name="com.coloros.smartsidebar"/>
     </queries>
-    <application android:label="CHO motion check" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    <application android:debuggable="true" android:allowBackup="false" android:label="CHO motion check" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name="replica.MotionActivity" android:exported="false"/>
     </application>
     <instrumentation android:name="replica.MotionInstrumentation" android:targetPackage="dev.edgeflow.motiontest"/>

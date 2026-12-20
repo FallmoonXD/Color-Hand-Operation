@@ -44,6 +44,14 @@ public final class PersistentCheck {
         p.requested=false;p.awake=false;p.unlocked=false;p.expect(PersistentPolicy.State.DISABLED,"saved disable while locked");p.awake=true;p.unlocked=true;p.expect(PersistentPolicy.State.DISABLED,"unlock cannot undo disable");p.checked=false;p.expect(PersistentPolicy.State.DISABLED,"host restart cannot undo disable");
         String profile="{\"version\":1,\"accessibility_input\":false,\"values\":{\"enabled\":true}}";
         var state=new PersistentState(true,profile,"10001:1234","sequence-1",0);var restored=PersistentState.parse(state.encode());
+        ok(PersistentState.checkedRevision(profile).equals(GestureProfile.parse(profile).revision),"editor and runtime revisions agree");
+        var values=new org.json.JSONObject();
+        for(int i=0;i<32;i++)values.put("action_"+i,"\\".repeat(1600));
+        String escaped=new org.json.JSONObject(profile).put("values",values).toString();
+        ok(GestureProfile.parse(escaped)!=null,"unwrapped profile inside size limit");
+        boolean oversized=false;
+        try{PersistentState.checkedRevision(escaped);}catch(IllegalArgumentException tooLarge){oversized=true;}
+        ok(oversized,"validation accounts for escaped profile in persistent envelope");
         ok(restored.requested&&restored.profile.equals(profile)&&restored.source.equals(state.source)&&restored.revision.equals(state.revision),"atomic snapshot roundtrip");
         ok(!PersistentState.parse(new PersistentState(false,"","","off",0).encode()).requested,"saved disable needs no source");
         for(PersistentState bad:List.of(new PersistentState(true,profile,"","r",0),new PersistentState(true,"{}","source","r",0),new PersistentState(true,profile,"source","r",10),new PersistentState(false,"","","",0))){

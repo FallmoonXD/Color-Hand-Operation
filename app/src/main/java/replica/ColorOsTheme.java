@@ -19,10 +19,11 @@ import java.util.*;
 public final class ColorOsTheme {
  private static final Handler MAIN=new Handler(Looper.getMainLooper());
  private static final ArrayList<WeakReference<Subscription>> listeners=new ArrayList<>();
- private static Context application;private static Palette cached;private static int configurationKey;private static boolean initialized;
+ private static Context application;private static Palette cached;private static boolean initialized;
  private static final HashMap<Integer,Typeface> fonts=new HashMap<>();
  private static final Runnable changed=()->{
   synchronized(ColorOsTheme.class){cached=null;fonts.clear();}
+  SystemIcons.invalidate();
   ArrayList<Subscription> live=new ArrayList<>();
   synchronized(listeners){Iterator<WeakReference<Subscription>> it=listeners.iterator();while(it.hasNext()){Subscription s=it.next().get();if(s==null||s.closed)it.remove();else live.add(s);}}
   for(Subscription s:live)if(!s.closed)try{s.action.run();}catch(RuntimeException e){android.util.Log.w("ColorOsTheme","Theme listener",e);}
@@ -50,11 +51,45 @@ public final class ColorOsTheme {
   try{IntentFilter f=new IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED);f.addAction(Intent.ACTION_WALLPAPER_CHANGED);f.addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);application.registerReceiver(configuration,f,Context.RECEIVER_NOT_EXPORTED);}catch(RuntimeException ignored){}
   initialized=true;
  }
- private static final class Palette {int accent,text,secondary,tertiary,background,card,popup,error,fill,disabled;boolean dark,stroke,blur;float animations;long material;String source="fallback",skin="not-checked";}
- private static int configKey(Context c){Configuration q=c.getResources().getConfiguration();return Objects.hash(q.uiMode,q.densityDpi,q.fontScale,q.fontWeightAdjustment,q.getLocales());}
- private static synchronized Palette palette(Context c){initialize(c);int key=configKey(c);if(cached==null||key!=configurationKey){configurationKey=key;cached=load(c);}return cached;}
+ private static final class Palette {
+  int accent,text,secondary,tertiary,background,card,popup,error,fill,disabled;
+  int controls,segmentBackground,segmentIndicator;
+  int preferenceHeight,cardInset;
+  float titleSize,summarySize,sectionSize,searchSize;
+  final Configuration configuration;
+  Palette(Configuration current){configuration=new Configuration(current);}
+  boolean matches(Configuration c){
+   return configuration.uiMode==c.uiMode&&configuration.densityDpi==c.densityDpi
+     &&configuration.fontScale==c.fontScale&&configuration.fontWeightAdjustment==c.fontWeightAdjustment
+     &&configuration.screenWidthDp==c.screenWidthDp&&configuration.screenHeightDp==c.screenHeightDp
+     &&configuration.getLocales().equals(c.getLocales());
+  }
+  boolean dark,stroke,blur;float animations;long material;
+  String source="fallback",skin="not-checked";
+ }
+ private static synchronized Palette palette(Context c){
+  if(!initialized)initialize(c);
+  if(cached==null||!cached.matches(c.getResources().getConfiguration()))cached=load(c);
+  return cached;
+ }
+ private static float dimension(Resources r,String name,float fallback){
+  int id=r.getIdentifier(name,"dimen","com.android.settings");
+  if(id==0)return fallback;
+  try{float size=r.getDimension(id);return size>0?size:fallback;}
+  catch(Resources.NotFoundException unavailable){return fallback;}
+ }
  private static Palette load(Context c){
-  Palette p=new Palette();p.dark=(c.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+  Palette p=new Palette(c.getResources().getConfiguration());
+  p.dark=(p.configuration.uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+  android.util.DisplayMetrics metrics=c.getResources().getDisplayMetrics();
+  p.preferenceHeight=Math.round(48*metrics.density);
+  p.cardInset=Math.round(16*metrics.density);
+  p.titleSize=TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,16,metrics);
+  p.summarySize=p.sectionSize=TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,12,metrics);
+  p.searchSize=TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,15,metrics);
+  p.controls=p.dark?0x40ffffff:0x29000000;
+  p.segmentBackground=p.dark?0x1fffffff:0x0f000000;
+  p.segmentIndicator=p.dark?0x33ffffff:0xb2ffffff;
   p.accent=p.dark?0xff1a8cff:0xff0080ff;p.text=p.dark?0xe6ffffff:0xff000000;p.secondary=p.dark?0x99ffffff:0x99000000;p.tertiary=p.dark?0x66ffffff:0x66000000;p.background=p.dark?Color.BLACK:0xfff0f1f2;p.card=p.dark?0xff1e1e1e:Color.WHITE;p.popup=p.dark?0xff333333:Color.WHITE;p.error=p.dark?0xffff6c61:0xffdb382c;p.fill=p.dark?0x26ffffff:0x14000000;p.disabled=p.dark?0x4dffffff:0x26000000;
   p.material=systemLong(c,"material_color_value",0);boolean low=globalInt(c,"low_power",0)==1||systemInt(c,"super_powersave_mode_state",0)==1;
   p.stroke=systemInt(c,"system_material_stroke_enable",0)==1&&!low;p.blur=systemInt(c,"system_material_blur_enable",0)==1&&globalInt(c,"disable_window_blurs",0)==0&&!low;p.animations=Math.max(0,globalFloat(c,"animator_duration_scale",1));
@@ -64,6 +99,16 @@ public final class ColorOsTheme {
    int style=r.getIdentifier(p.dark?"AppBaseDarkTheme":"AppBaseTheme","style",pkg);if(style==0)throw new Resources.NotFoundException("Settings theme unavailable");theme.applyStyle(style,true);if(!rejectColorOverlay(foreign,p))applyColorOverlay(r,theme,p.material,pkg);
    p.accent=attr(r,theme,pkg,"couiColorPrimary",p.accent);p.text=attr(r,theme,pkg,"couiColorLabelPrimary",p.text);p.secondary=attr(r,theme,pkg,"couiColorLabelSecondary",p.secondary);p.tertiary=attr(r,theme,pkg,"couiColorLabelTertiary",p.tertiary);
    p.background=attr(r,theme,pkg,"couiColorBackgroundWithCard",p.background);p.card=attr(r,theme,pkg,"couiColorSurface",p.card);p.popup=attr(r,theme,pkg,"couiColorBackgroundTop",p.popup);p.error=attr(r,theme,pkg,"couiColorError",p.error);p.fill=attr(r,theme,pkg,"couiColorFillQuaternary",p.fill);p.disabled=attr(r,theme,pkg,"couiColorDisable",p.disabled);p.source="com.android.settings:"+(p.dark?"AppBaseDarkTheme":"AppBaseTheme");
+   p.controls=attr(r,theme,pkg,"couiColorControls",p.controls);
+   int base=resourceColor(r,theme,pkg,"coui_color_segment_button_background",p.segmentBackground);
+   p.segmentBackground=attr(r,theme,pkg,"couiColorSegmentButtonBackground",base);
+   p.segmentIndicator=resourceColor(r,theme,pkg,"coui_color_segment_button_indicator",p.segmentIndicator);
+   p.preferenceHeight=Math.max(p.preferenceHeight,Math.round(dimension(r,"support_preference_min_height",p.preferenceHeight)));
+   p.cardInset=Math.round(dimension(r,"coui_preference_card_margin_horizontal",p.cardInset));
+   p.titleSize=dimension(r,"support_preference_title_size",p.titleSize);
+   p.summarySize=dimension(r,"support_preference_summary_size",p.summarySize);
+   p.sectionSize=dimension(r,"support_preference_category_title_size",p.sectionSize);
+   p.searchSize=dimension(r,"coui_search_view_input_text_size",p.searchSize);
    int blur=r.getIdentifier("coui_blur_enable","bool",pkg),immersive=r.getIdentifier("is_immersive_theme","bool",pkg);if((blur!=0&&!r.getBoolean(blur))||(immersive!=0&&r.getBoolean(immersive)))p.blur=p.stroke=false;
   }catch(Exception unavailable){try{String value=Settings.Secure.getString(c.getContentResolver(),"sysui_type_accent_color");if(value!=null&&!value.isEmpty())p.accent=Color.parseColor(value);}catch(RuntimeException ignored){}}
   return p;
@@ -118,6 +163,30 @@ public final class ColorOsTheme {
  private static long systemLong(Context c,String key,long fallback){try{return Settings.System.getLong(c.getContentResolver(),key,fallback);}catch(RuntimeException e){return fallback;}}
  private static int globalInt(Context c,String key,int fallback){try{return Settings.Global.getInt(c.getContentResolver(),key,fallback);}catch(RuntimeException e){return fallback;}}
  private static float globalFloat(Context c,String key,float fallback){try{return Settings.Global.getFloat(c.getContentResolver(),key,fallback);}catch(RuntimeException e){return fallback;}}
+ private static int resourceColor(Resources r,Resources.Theme theme,String pkg,String name,int fallback){
+  int id=r.getIdentifier(name,"color",pkg);
+  if(id==0)return fallback;
+  try{return r.getColor(id,theme);}catch(Resources.NotFoundException missing){return fallback;}
+ }
+ public static int controls(Context c){return palette(c).controls;}
+ static Object policyToken(Context c){return palette(c);}
+ static int segmentBackground(Context c){return palette(c).segmentBackground;}
+ static int segmentIndicator(Context c){return palette(c).segmentIndicator;}
+ /** Honor both the view and the system haptic preference. Use COUI effects only on its own theme. */
+ public static void selectionFeedback(View view){controlFeedback(view,302,android.view.HapticFeedbackConstants.CLOCK_TICK);}
+ static void limitFeedback(View view){controlFeedback(view,306,android.view.HapticFeedbackConstants.GESTURE_END);}
+ private static void controlFeedback(View view,int effect,int fallback){
+  if(!view.isEnabled()||!view.isShown()||!view.isAttachedToWindow()||!view.isHapticFeedbackEnabled())return;
+  if(systemInt(view.getContext(),Settings.System.HAPTIC_FEEDBACK_ENABLED,1)==0)return;
+  if(!palette(view.getContext()).source.startsWith("com.android.settings:")||!view.performHapticFeedback(effect))
+   view.performHapticFeedback(fallback);
+ }
+ public static int preferenceHeight(Context c){return palette(c).preferenceHeight;}
+ static int cardInset(Context c){return palette(c).cardInset;}
+ public static float titleSize(Context c){return palette(c).titleSize;}
+ public static float summarySize(Context c){return palette(c).summarySize;}
+ public static float sectionSize(Context c){return palette(c).sectionSize;}
+ static float searchSize(Context c){return palette(c).searchSize;}
  public static int accent(Context c){return palette(c).accent;} public static int text(Context c){return palette(c).text;}
  public static int secondary(Context c){return palette(c).secondary;} public static int tertiary(Context c){return palette(c).tertiary;}
  public static int background(Context c){return palette(c).background;} public static int card(Context c){return palette(c).card;}

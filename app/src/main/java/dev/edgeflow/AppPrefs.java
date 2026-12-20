@@ -18,12 +18,15 @@ public final class AppPrefs {
  }
  private static void writeFactoryDefaults(Context c,boolean factoryToolOrder){
   FactoryHandleDefaults factory=HandleDisplayArea.factoryDefaults(c);
-  SharedPreferences.Editor e=get(c).edit().clear();
-  // The home reset only resets gesture settings, not a tool's chosen animation.
-  for(Map.Entry<String,?> saved:get(c).getAll().entrySet()){
-   if(saved.getKey().startsWith("tool_motion/")&&replica.ToolAnimation.valid(saved.getKey(),saved.getValue()))
-    e.putString(saved.getKey(),(String)saved.getValue());
+  SharedPreferences prefs=get(c);
+  SharedPreferences.Editor e=prefs.edit();
+  // Panel preferences share this file with gesture settings. Reset only gesture-owned keys.
+  for(String key:prefs.getAll().keySet()){
+   if(GestureSnapshot.included(key)||ActionTarget.isKey(key)||key.matches("(extra2?_)?handles_linked"))
+    e.remove(key);
   }
+  if(!prefs.contains("touchpad_speed"))e.putFloat("touchpad_speed",1.7f);
+  if(!prefs.contains("navigation_button_size_dp"))e.putFloat("navigation_button_size_dp",58f);
   e.putInt("schema",GestureHandleConfig.FACTORY_SCHEMA).putInt(HandleSettings.VERSION_KEY,HandleSettings.VERSION)
    .putBoolean(FACTORY_TOOL_ORDER,factoryToolOrder).putBoolean("enabled",false).putInt("handle_pair_count",1)
    .putBoolean("left_enabled",true).putBoolean("right_enabled",true)
@@ -31,8 +34,7 @@ public final class AppPrefs {
    .putFloat("trigger_dp",factory.shortDistanceDp).putFloat("long_trigger_dp",factory.longDistanceDp)
    .putInt("long_delay_ms",300).putBoolean("quick_action_short",false).putBoolean("quick_action_long",true)
    .putBoolean("quick_vibration",true).putBoolean("vibration",true).putInt("vibration_strength",0)
-   .putBoolean("hide_keyboard",false).putBoolean("hide_home",false).putBoolean("hide_notifications",false)
-   .putFloat("touchpad_speed",1.7f).putFloat("navigation_button_size_dp",58f);
+   .putBoolean("hide_keyboard",false).putBoolean("hide_home",false).putBoolean("hide_notifications",false);
   float[][] angles={{75,25,45,75},{75,20,30,75}};
   for(int kind=0;kind<angles.length;kind++)
    for(int index=0;index<angles[kind].length;index++)e.putFloat(GestureAngles.key(kind==1,index),angles[kind][index]);
@@ -46,6 +48,19 @@ public final class AppPrefs {
   e.apply();
  }
  public static String action(Context c,String side,String direction,boolean hold){return GestureMapping.resolve(get(c),null,side,direction,hold);}
+ static Set<String> excludedApps(SharedPreferences prefs){
+  Set<String> packages=new HashSet<>(prefs.getStringSet("disabled_apps",Collections.emptySet()));
+  for(String pkg:prefs.getString("excluded_packages","").split("[\\s,;]+"))
+   if(!pkg.isEmpty())packages.add(pkg);
+  return packages;
+ }
+ static void saveExcludedApps(SharedPreferences prefs,Set<String> packages)throws JSONException{
+  Map<String,Object> updated=new HashMap<>(prefs.getAll());
+  updated.remove("excluded_packages");
+  updated.put("disabled_apps",packages);
+  GestureSnapshot.validate(updated);
+  prefs.edit().remove("excluded_packages").putStringSet("disabled_apps",packages).apply();
+ }
  public static int handleColor(SharedPreferences p,String id){return p.getInt(id+"_color",p.getInt("handle_color",0xff188dff));}
  /** Older stores used a floating fraction; current UI and archives use integer percent. */
  private static int opacityPercent(Object value) {
@@ -108,12 +123,15 @@ public final class AppPrefs {
   }
   return out;
  }
+ static void writePrepared(Context c,JSONObject prepared)throws Exception{
+  if(!write(c,prepared,true))throw new java.io.IOException("配置保存失败");
+ }
  public static synchronized void importPrefs(Context c,JSONObject o)throws Exception{
   JSONObject valid=validate(o),old=export(c),prepared=prepare(c,old,valid,false);
   try{if(!write(c,prepared,true))throw new java.io.IOException("配置保存失败");}catch(Exception error){try{if(!write(c,old,true))error.addSuppressed(new java.io.IOException("旧配置恢复失败"));}catch(Exception recovery){error.addSuppressed(recovery);}throw error;}
  }
  private static Map<String,Object> fields(JSONObject o)throws JSONException{Map<String,Object> values=new HashMap<>();for(Iterator<String> keys=o.keys();keys.hasNext();){String key=keys.next();values.put(key,o.get(key));}return values;}
- private static JSONObject prepare(Context c,JSONObject old,JSONObject incoming,boolean replace)throws Exception{
+ static JSONObject prepare(Context c,JSONObject old,JSONObject incoming,boolean replace)throws Exception{
   Map<String,Object> existing=fields(old),values=fields(incoming);GestureHandleConfig.Area portrait=HandleSettings.needsReference(existing,values,replace)?HandleDisplayArea.read(c).portrait:null;
   Map<String,Object> prepared;try{prepared=HandleSettings.prepareImport(existing,values,replace,portrait);}catch(IllegalArgumentException bad){throw new JSONException(bad.getMessage());}
   prepared.entrySet().removeIf(entry->entry.getKey().startsWith("tool_motion/")&&"default".equals(entry.getValue()));
@@ -123,7 +141,9 @@ public final class AppPrefs {
    for(String id:GestureHandleConfig.IDS)prepared.putIfAbsent(id+"_long_enabled",false);
   }
   JSONObject result=new JSONObject();for(Map.Entry<String,Object> entry:prepared.entrySet())result.put(entry.getKey(),entry.getValue());
-  if(result.optDouble("long_trigger_dp",87.43)<result.optDouble("trigger_dp",39.43))throw new JSONException("长滑距离不能小于短滑距离");return result;
+  if(result.optDouble("long_trigger_dp",87.43)<result.optDouble("trigger_dp",39.43))throw new JSONException("长滑距离不能小于短滑距离");
+  GestureSnapshot.validate(prepared);
+  return result;
  }
  private static boolean write(Context c,JSONObject o,boolean clear)throws Exception{SharedPreferences.Editor e=get(c).edit();if(clear)e.clear();Iterator<String> keys=o.keys();while(keys.hasNext()){String k=keys.next();Object v=o.get(k);if(v instanceof Boolean)e.putBoolean(k,(Boolean)v);else if(v instanceof String)e.putString(k,(String)v);else if(v instanceof Number){if(k.equals("long_delay_ms")||k.equals("handle_pair_count")||k.equals(HandleSettings.VERSION_KEY)||k.equals("schema")||k.equals("handle_opacity")||k.equals("vibration_strength")||k.equals("vibration_duration_ms")||isHandleColor(k))e.putInt(k,((Number)v).intValue());else e.putFloat(k,((Number)v).floatValue());}else if(v instanceof JSONArray){HashSet<String> set=new HashSet<>();JSONArray a=(JSONArray)v;for(int i=0;i<a.length();i++)set.add(a.getString(i));e.putStringSet(k,set);}}return e.commit();}
  /** Validate both sections first and restore both on an I/O failure. */
@@ -133,7 +153,7 @@ public final class AppPrefs {
  public static synchronized void importConfiguration(Context c,JSONObject o,java.util.List<replica.ToolsConfig.Item> tools,boolean replace)throws Exception{
   JSONObject valid=validate(o),old=export(c);ArrayList<replica.ToolsConfig.Item> previous=replica.ToolsConfig.load(c);
   JSONObject prepared=prepare(c,old,valid,replace);
-  try{replica.ToolsConfig.save(c,tools);if(!write(c,prepared,true))throw new java.io.IOException("配置保存失败");}
+  try{replica.ToolsConfig.save(c,tools);writePrepared(c,prepared);}
   catch(Exception error){try{replica.ToolsConfig.save(c,previous);if(!write(c,old,true))error.addSuppressed(new java.io.IOException("旧配置恢复失败"));}catch(Exception recovery){error.addSuppressed(recovery);}throw error;}
  }
  private AppPrefs(){}

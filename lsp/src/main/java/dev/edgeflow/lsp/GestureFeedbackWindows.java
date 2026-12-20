@@ -31,8 +31,10 @@ final class GestureFeedbackWindows implements AutoCloseable {
     private int begins,releases,hapticRequests,hapticAccepted,lastDuration,lastAmplitude;
     private Object taskService;
     private IBinder previewOwner;private IBinder.DeathRecipient previewDeath;
-    private final java.util.Map<String,float[]> previewRegions=new java.util.HashMap<>();
-    private Bundle previewColors=new Bundle();private String previewFocus="";private boolean previewVisible;
+    private int[][] savedBounds;
+    private final int[][] draftBounds=new int[GestureHandleConfig.IDS.length][];
+    private final int[] savedColor=new int[GestureHandleConfig.IDS.length],draftColor=new int[GestureHandleConfig.IDS.length];
+    private String previewFocus="";private boolean previewVisible;
     private Method unregisterTasks;
     private final Runnable sceneSignal=this::schedule;
     private final Runnable checkScene=this::refreshScene;
@@ -46,6 +48,7 @@ final class GestureFeedbackWindows implements AutoCloseable {
         this.context=context;this.main=main;this.scene=scene;this.profile=profile;this.eligible=eligible;this.cancelContact=cancelContact;
         this.geometryChanged=geometryChanged;
         area=scene.area();density=context.getResources().getDisplayMetrics().density;
+        cacheHandles();
         Display display=context.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(0);
         navigationPanel=WindowManager.LayoutParams.class.getField("TYPE_NAVIGATION_BAR_PANEL").getInt(null);
         windowContext=context.createWindowContext(display,navigationPanel,null);
@@ -55,7 +58,9 @@ final class GestureFeedbackWindows implements AutoCloseable {
         resources=context.createPackageContext(BackendIdentity.module(),Context.CONTEXT_IGNORE_SECURITY).createConfigurationContext(windowContext.getResources().getConfiguration());
         try{
             left=new Side(true);right=new Side(false);
-            windows.addView(left,parameters(true));left.added=true;windows.addView(right,parameters(false));right.added=true;
+            int initialWidth=width();
+            windows.addView(left,parameters(true,initialWidth));left.added=true;
+            windows.addView(right,parameters(false,initialWidth));right.added=true;
             Class<?> callback=Class.forName("android.app.ITaskStackListener"),manager=Class.forName("android.app.IActivityTaskManager");
             taskService=Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
             unregisterTasks=manager.getMethod("unregisterTaskStackListener",callback);
@@ -63,14 +68,24 @@ final class GestureFeedbackWindows implements AutoCloseable {
             SystemScene.listen(sceneSignal);refreshScene();
         }catch(ReflectiveOperationException|RuntimeException|LinkageError failure){close();throw failure;}
     }
+    private void cacheHandles(){
+        savedBounds=profile.handleBounds(density,area);
+        for(int i=0;i<savedBounds.length;i++)savedColor[i]=GestureAppearance.visibleColor(profile.values,GestureHandleConfig.IDS[i]);
+    }
     private int width(){
         int width=Math.min(area.displayWidth/2,Math.round(135f*density/3.5f+8*density));
-        for(String id:GestureHandleConfig.IDS)width=Math.max(width,GestureHandleConfig.bounds(id,profile.values,density,area)[2]);
-        for(var entry:previewRegions.entrySet()){float[] p=entry.getValue();width=Math.max(width,GestureHandleConfig.bounds(entry.getKey(),area.landscape()?p[3]:p[0],p[1],p[2],density,area)[2]);}
+        for(int i=0;i<savedBounds.length;i++){
+            if(savedBounds[i]!=null)width=Math.max(width,savedBounds[i][2]);
+            if(draftBounds[i]!=null)width=Math.max(width,draftBounds[i][2]);
+        }
         return width;
     }
-    private WindowManager.LayoutParams parameters(boolean isLeft)throws ReflectiveOperationException{
-        int width=width();
+    private void resizeIfNeeded()throws ReflectiveOperationException{
+        int next=width();
+        if(left.added&&left.getLayoutParams().width!=next)windows.updateViewLayout(left,parameters(true,next));
+        if(right.added&&right.getLayoutParams().width!=next)windows.updateViewLayout(right,parameters(false,next));
+    }
+    private WindowManager.LayoutParams parameters(boolean isLeft,int width)throws ReflectiveOperationException{
         WindowManager.LayoutParams p=new WindowManager.LayoutParams(width,area.displayHeight,navigationPanel,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT);
         p.gravity=Gravity.TOP|Gravity.LEFT;p.x=isLeft?area.handleEdge(true):area.handleEdge(false)-width;p.y=0;
@@ -93,27 +108,37 @@ final class GestureFeedbackWindows implements AutoCloseable {
         }catch(RuntimeException failure){disable(failure);}
     }
     void update(GestureProfile profile){
-        if(closed)return;clear();this.profile=profile;
-        try{windows.updateViewLayout(left,parameters(true));windows.updateViewLayout(right,parameters(false));left.invalidate();right.invalidate();refreshScene();}
+        if(closed)return;clear();this.profile=profile;cacheHandles();
+        try{resizeIfNeeded();left.invalidate();right.invalidate();refreshScene();}
         catch(ReflectiveOperationException|RuntimeException failure){disable(failure);}
     }
     void settingsPreview(IBinder owner,Bundle regions,Bundle colors){
         if(closed||owner==null)return;
         if(regions==null||regions.isEmpty()){if(owner==previewOwner)clearPreview();return;}
-        if(!BackendIdentity.APP.equals(scene.focus().pkg()))return;
+        SystemScene.Focus focused=scene.focus();
+        if(!BackendIdentity.APP.equals(focused.pkg()))return;
         if(owner!=previewOwner){
             clearPreview();previewOwner=owner;previewDeath=()->main.post(()->{if(owner==previewOwner)clearPreview();});
             try{owner.linkToDeath(previewDeath,0);}catch(RemoteException dead){clearPreview();return;}
         }
-        previewRegions.clear();
-        for(String id:GestureHandleConfig.IDS){float[] p=regions.getFloatArray(id);if(p==null)continue;if(p.length!=4)throw new IllegalArgumentException("Invalid preview");for(float v:p)if(!Float.isFinite(v))throw new IllegalArgumentException("Invalid preview value");previewRegions.put(id,p.clone());}
-        previewColors=colors==null?new Bundle():new Bundle(colors);previewFocus=scene.focus().key();previewVisible=true;
-        try{windows.updateViewLayout(left,parameters(true));windows.updateViewLayout(right,parameters(false));}catch(ReflectiveOperationException failure){clearPreview();}
+        for(int i=0;i<draftBounds.length;i++){
+            String id=GestureHandleConfig.IDS[i];float[] p=regions.getFloatArray(id);
+            if(p==null){draftBounds[i]=null;continue;}
+            if(p.length!=4){clearPreview();return;}
+            for(float value:p)if(!Float.isFinite(value)){clearPreview();return;}
+            draftBounds[i]=GestureHandleConfig.bounds(id,area.landscape()?p[3]:p[0],p[1],p[2],density,area);
+            draftColor[i]=colors==null?0x88188dff:colors.getInt(id,0x88188dff);
+        }
+        previewFocus=focused.key();previewVisible=true;
+        try{resizeIfNeeded();}catch(ReflectiveOperationException|RuntimeException failure){clearPreview();return;}
         left.invalidate();right.invalidate();
     }
     private void clearPreview(){
         if(previewOwner!=null&&previewDeath!=null)previewOwner.unlinkToDeath(previewDeath,0);
-        previewOwner=null;previewDeath=null;previewRegions.clear();previewFocus="";previewVisible=false;if(left!=null)left.invalidate();if(right!=null)right.invalidate();
+        boolean resize=previewOwner!=null;
+        previewOwner=null;previewDeath=null;java.util.Arrays.fill(draftBounds,null);previewFocus="";previewVisible=false;
+        if(resize&&!closed)try{resizeIfNeeded();}catch(ReflectiveOperationException|RuntimeException ignored){}
+        if(left!=null)left.invalidate();if(right!=null)right.invalidate();
     }
     void begin(MappedGestureSession.Feedback frame,String focus){
         if(closed||frame==null)return;clear();refreshScene();if(!shown)return;
@@ -168,17 +193,15 @@ final class GestureFeedbackWindows implements AutoCloseable {
             super.dispatchDraw(canvas);int save=canvas.save();
             int origin=isLeft?area.handleEdge(true):area.handleEdge(false)-getWidth();
             for(Rect hole:holes)canvas.clipOutRect(hole.left-origin,hole.top,hole.right-origin,hole.bottom);
-            for(String id:GestureHandleConfig.IDS){
-                if(GestureHandleConfig.isLeft(id)!=isLeft||!profile.flag(id+"_enabled",!GestureHandleConfig.isExtra(id)))continue;
-                int color=GestureAppearance.visibleColor(profile.values,id);if((color>>>24)==0)continue;
-                int[] bounds=GestureHandleConfig.bounds(id,profile.values,density,area);paint.setColor(color);
-                float x=bounds[0]-origin,radius=bounds[2]/2f;
+            for(int i=0;i<savedBounds.length;i++){
+                if(GestureHandleConfig.isLeft(GestureHandleConfig.IDS[i])!=isLeft)continue;
+                boolean preview=previewVisible&&draftBounds[i]!=null;
+                int[] bounds=preview?draftBounds[i]:savedBounds[i];
+                int color=preview?draftColor[i]:savedColor[i];
+                if(bounds==null||(color>>>24)==0)continue;
+                float x=bounds[0]-origin,radius=preview?3*density:bounds[2]/2f;
+                paint.setColor(color);
                 canvas.drawRoundRect(x,bounds[1],x+bounds[2],bounds[1]+bounds[3],radius,radius,paint);
-            }
-            if(previewVisible)for(var entry:previewRegions.entrySet()){
-                String id=entry.getKey();if(GestureHandleConfig.isLeft(id)!=isLeft)continue;float[] p=entry.getValue();int[] bounds=GestureHandleConfig.bounds(id,area.landscape()?p[3]:p[0],p[1],p[2],density,area);
-                paint.setColor((previewColors.getInt(id,0xff188dff)&0xffffff)|0x88000000);float x=bounds[0]-origin;
-                canvas.drawRoundRect(x,bounds[1],x+bounds[2],bounds[1]+bounds[3],3*density,3*density,paint);
             }
             canvas.restoreToCount(save);
         }

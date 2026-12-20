@@ -97,11 +97,68 @@ public final class ConfigArchiveHarness {
   check(strip.size()==2&&strip.get(0).startsWith("recent:9:")&&strip.get(1).startsWith("recent:3:")&&tasks.length()==3,
    "recent applications deduplicate in task order and preserve the full task list");
  }
+ static void gestureOnlyReset()throws Exception{
+  Memory c=seeded("reset-panel-settings");Prefs p=c.prefs("edgeflow");
+  String layout="[\"recents\",\"notifications\",\"back\",\"screen_off\"]";
+  p.edit().putString("navigation_actions",layout).putFloat("navigation_button_size_dp",72f)
+   .putFloat("touchpad_speed",2.35f).putBoolean(AppPrefs.QUICK_TOOLS_ACTION_ACCENT,true)
+   .putBoolean("landscape_enabled",false).putInt("left_color",123)
+   .putString("app_override/org.demo/action_left_up_long","recents")
+   .putString("target_app_action_left_up_short","app:org.demo/.Main").apply();
+  AppPrefs.resetGestures(c);
+  check(layout.equals(p.getString("navigation_actions",""))&&NavigationConfig.size(c)==72f,"reset preserves navigation actions and size");
+  check(p.getFloat("touchpad_speed",0)==2.35f&&p.getBoolean(AppPrefs.QUICK_TOOLS_ACTION_ACCENT,false),"reset preserves touchpad and quick tools settings");
+  check(!p.contains("left_color")&&!p.contains("landscape_enabled")&&!p.contains("target_app_action_left_up_short")
+    &&GestureMapping.packages(p).isEmpty()&&!p.getBoolean("enabled",true),"reset removes old gesture overrides, targets and flags");
+ }
+ static void legacyVisibility()throws Exception{
+  for(int version:new int[]{1,2}){
+   Memory c=seeded("visibility-"+version);Prefs p=c.prefs("edgeflow");JSONObject a=archive(version);
+   a.getJSONObject("preferences").put("landscape_enabled",false).put("excluded_packages","com.first; com.second,com.first");
+   ConfigArchive.restore(c,a);
+   check(HandleSettings.hideInLandscape(p),"legacy landscape reflected in editor v"+version);
+   HandleSettings.hideInLandscape(p,false);
+   check(!HandleSettings.hideInLandscape(p)&&!p.contains("landscape_enabled"),"editing landscape clears obsolete flag v"+version);
+   Set<String> excluded=AppPrefs.excludedApps(p);
+   check(excluded.equals(Set.of("com.example.hidden","com.first","com.second")),"combined application exceptions v"+version);
+   excluded.remove("com.first");AppPrefs.saveExcludedApps(p,excluded);
+   check(!p.contains("excluded_packages")&&AppPrefs.excludedApps(p).equals(Set.of("com.example.hidden","com.second")),"editing exceptions clears only retired representation v"+version);
+  }
+ }
+ static void syncBoundaries()throws Exception{
+  Memory c=seeded("sync-limits");Prefs p=c.prefs("edgeflow");
+  JSONObject a=archive(2),values=a.getJSONObject("preferences");
+  for(int i=0;i<54;i++)for(String id:GestureHandleConfig.IDS)for(String dir:List.of("up","down","straight"))for(boolean longer:List.of(false,true)){
+   values.put(GestureMapping.scoped("org.demo.app"+i,GestureHandleConfig.actionKey(id,dir,longer)),longer?"quick_tools":"back");
+  }
+  check(a.toString().length()<200000,"large profile fits the archive limit");
+  int commits=p.commits;
+  rejectUnchanged(c,a,"reject unsynchronizable application mappings before writing");
+  check(commits==p.commits,"oversize preflight leaves live preferences untouched");
+  JSONObject aliases=archive(2);aliases.getJSONObject("tools").getJSONArray("items").put(new JSONObject().put("key","00"));
+  boolean rejected=false;
+  try{ConfigArchive.prepareImport(aliases);}catch(JSONException invalid){rejected=true;}
+  check(rejected,"canonical duplicate built-in tiles rejected during preflight");
+  String slot="action_left_straight_short",scoped=GestureMapping.scoped("org.demo",slot);
+  String id="folder:folder-1";JSONObject backup=archive(2);
+  backup.getJSONObject("preferences").put(slot,id).put(scoped,id);
+  String revision=ConfigArchive.apply(c,ConfigArchive.prepareImport(c,backup));
+  String raw=GestureSnapshot.current(c,p.getAll());
+  check(dev.edgeflow.lsp.PersistentState.checkedRevision(raw).equals(revision),"import revision matches published snapshot");
+  check(GestureMapping.bindings(p,id).equals(Set.of(slot,scoped))&&id.equals(new JSONObject(raw).getJSONObject("values").getString(slot)),"global and application folder bindings remain live");
+  c.prefs("edgeflow_launcher").edit().remove("layout_v2").apply();
+  JSONObject missing=new JSONObject(GestureSnapshot.current(c,p.getAll())).getJSONObject("values");
+  check(!BackendActions.Capabilities.NONE.supported(missing.getString(slot))&&!BackendActions.Capabilities.NONE.supported(missing.getString(scoped)),"deleted folder has no executable global or per-app route");
+  check(id.equals(p.getString(slot,""))&&id.equals(p.getString(scoped,"")),"missing folder can still be identified and reassigned");
+ }
  public static void main(String[] args)throws Exception{
   dir=Files.createTempDirectory("edgeflow-config-test-");AppWidgetProviderInfo provider=new AppWidgetProviderInfo();provider.provider=new ComponentName("com.example.widget","com.example.widget.Provider");AppWidgetManager.INSTANCE.providers.put(93,provider);appMappings();
   legacyOpacityAndShortcutNames();
   quickToolActionAccent();
   factorySettings();
+  gestureOnlyReset();
+  legacyVisibility();
+  syncBoundaries();
   toolAnimations();
   releaseUpdateChecks();
   widgetGridArchives();

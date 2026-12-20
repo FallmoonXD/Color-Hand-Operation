@@ -5,57 +5,122 @@ import android.app.*;import android.os.*;import android.content.*;import android
 
 /** OHO menu hierarchy with the accepted ColorOS settings palette and native controls. */
 public class MainActivity extends Activity {
- private final IBinder lspPreviewOwner=new Binder();private Runnable previewPublish;
+ private final IBinder lspPreviewOwner=new Binder();
+ private final Runnable previewPublish=this::publishGeometry;
+ private String previewHandle,draftColorHandle;
+ private HandleSettings.Geometry previewDraft;
+ private boolean previewBoth,previewScheduled,draftColorBoth;
+ private int draftColor,previewSession=-1,paletteGeneration;
+ private Bundle publishedRegions,publishedColors;
  private FrameLayout pageHost;private ColorSettingsScaffold scaffold;private final ColorPageMotion pageMotion=new ColorPageMotion();private int transition;private boolean uiActive,previewNavigation;private AutoCloseable themeObserver;private android.window.OnBackInvokedCallback backCallback;
  private HomeControls homeControls;private ColorPopupMenu openMenu;private ActionChooser chooser;private replica.ColorPaletteSheet colorPalette;private final HashMap<String,ColorSwatch> colorSwatches=new HashMap<>();private boolean resumedOnce,themeDirty;
- private String overridePackage,trialPackage;private boolean moreNavActions;private GestureTrial trial;
+ private String overridePackage,trialPackage,trialEditor;private boolean moreNavActions;private GestureTrial trial;
  private String restoreChoice,openChoice;private Bundle shortcutGroups=new Bundle();private int[] widgetGridDraft;
- private boolean serviceReceiverRegistered;private final BroadcastReceiver serviceStateReceiver=new BroadcastReceiver(){public void onReceive(Context context,Intent intent){if(uiActive&&screen.equals("home")&&homeControls!=null)homeControls.refresh(false);else if(uiActive&&(screen.equals("permissions")||screen.equals("trial")))render();else if(uiActive)refreshGeometryPreview();}};
+ private boolean serviceReceiverRegistered;
+ private final BroadcastReceiver serviceStateReceiver=new BroadcastReceiver(){
+  @Override public void onReceive(Context context,Intent intent){
+   if(!uiActive)return;
+   if(homeControls!=null)homeControls.refresh(false);
+   else if(screen.equals("permissions"))render();
+   else refreshGeometryPreview();
+   unavailableChecks=0;pollBackend();
+  }
+ };
  private LinearLayout content;private String screen="home";private int bg,card,fg,secondary;private final ArrayList<String> history=new ArrayList<>();private final HashMap<String,String> searches=new HashMap<>();private String externalGestureKey;private boolean externalSelect;private ScrollView scroller;private String renderedScreen;private String colorHandle="left";private boolean colorBoth,angleMirrored;private final HashMap<String,Integer> scrollPositions=new HashMap<>();private int renderGeneration;private static boolean migrationRunning;private String archiveStatus="";
  private replica.ColorAppPickerPage appDirectory;private final HashMap<String,Integer> appPositions=new HashMap<>();private ShortcutPicker.Session shortcutSession;private android.content.SharedPreferences prefs;private int navigationEditIndex=-1;private String renderedPageData;private final java.util.concurrent.ExecutorService io=java.util.concurrent.Executors.newSingleThreadExecutor();
  private final HashMap<String,Runnable> directionSummaries=new HashMap<>();
  private boolean checkingUpdate,updateFailed;
  private boolean motionEntering=true;
- private final Handler backendHandler=new Handler(Looper.getMainLooper());private boolean backendQuery,activationTried,trialWasRunning;private BackendActions.Capabilities actionCapabilities=BackendActions.Capabilities.NONE;private String activationError="";
- private TextView rootStatus,lspStatus;
+ private final Handler backendHandler=new Handler(Looper.getMainLooper());private boolean backendQuery,activationTried;private int unavailableChecks;private View trialRuntime;private BackendActions.Capabilities actionCapabilities=BackendActions.Capabilities.NONE;private String activationError="";
+ private TextView rootStatus,lspStatus,compatibilityStatus;
  private final Runnable backendPoll=()->pollBackend();
  private void pollBackend(){
   if(!uiActive||backendQuery)return;
   backendQuery=true;RuntimeBackend.query(this,state->{backendQuery=false;if(!uiActive||isDestroyed())return;
    if(state.active())activationError="";
+   int session=state.active()?state.raw().getInt("session_starts",0):-1;
+   if(session!=previewSession){
+    previewSession=session;publishedRegions=publishedColors=null;
+    if(session>=0)showGeometryPreview(previewHandle,previewBoth,previewDraft);
+   }
    BackendActions.Capabilities available=state.actions();
    boolean capabilityChanged=!available.equals(actionCapabilities);
    actionCapabilities=available;
    refreshRuntimeRows();
    if(capabilityChanged){
+    if(homeControls!=null)homeControls.updateActions();
     if(chooser!=null&&screen.equals("actions"))chooser.refresh();
     for(Runnable update:directionSummaries.values())update.run();
     if(screen.equals("navigation_action"))navigationResults(navigationEditIndex,searches.getOrDefault(screen,""));
     if(screen.equals("app_gestures"))render();
    }
    if(trial!=null){
-    if(trialWasRunning!=state.active())render();else trial.sync(state);
+    if(trialRuntime!=null)trialRuntime.setVisibility(state.active()&&state.ready()?View.GONE:View.VISIBLE);
+    trial.sync(state);
    }
    if(state.ready()&&!state.requested()&&RootAccess.granted()&&!activationTried&&!RuntimeBackend.starting()){
     activationTried=true;RuntimeBackend.enable(this,error->{activationError=error==null?"":error;if(uiActive&&!isDestroyed()){refreshRuntimeRows();pollBackend();}});
    }
-   backendHandler.removeCallbacks(backendPoll);backendHandler.postDelayed(backendPoll,1500);
+   backendHandler.removeCallbacks(backendPoll);
+   boolean trialPending=trial!=null&&trial.pending();
+   // A running module from the old APK cannot become current by querying it again.
+   // Resume, service changes and edits all request a fresh check independently.
+   if(state.connected()&&!state.current()&&!trialPending&&!RuntimeBackend.starting())return;
+   boolean updating=importedRevision!=null||trialPending;
+   boolean live=trial!=null||homeControls!=null||screen.equals("permissions");
+   boolean recovering=!state.ready()||!state.active()&&prefs.getBoolean("enabled",true);
+   unavailableChecks=recovering?Math.min(6,unavailableChecks+1):0;
+   if(updating||live||recovering||RuntimeBackend.starting()){
+    long delay=updating?450:RuntimeBackend.starting()||recovering&&unavailableChecks<=4?1500:trial!=null?3000:8000;
+    backendHandler.postDelayed(backendPoll,delay);
+   }
   });
  }
  private String lspSummary(){return !activationError.isEmpty()?activationError:RuntimeBackend.starting()?"正在启动":RuntimeBackend.status().message();}
- private String runtimeSummary(){return "Root "+RootAccess.summary()+" · LSPosed "+lspSummary();}
- private void refreshRuntimeRows(){if(homeControls!=null)homeControls.refresh(false);if(rootStatus!=null)rootStatus.setText(RootAccess.summary()+" · 高级材质、系统动作");if(lspStatus!=null)lspStatus.setText(lspSummary()+" · 手势识别、输入控制");}
+ private String runtimeSummary(){return "Root "+RootAccess.summary()+" · LSPosed "+lspSummary()+(RuntimeBackend.status().limited()?" · 部分动作受限":"");}
+ private static void updateLabel(TextView label,String value){if(!value.contentEquals(label.getText()))label.setText(value);}
+ private void refreshRuntimeRows(){
+  if(homeControls!=null)homeControls.refreshStatus();
+  if(rootStatus!=null)updateLabel(rootStatus,RootAccess.summary()+" · 高级材质、系统动作");
+  if(lspStatus!=null)updateLabel(lspStatus,lspSummary()+" · 手势识别、输入控制");
+  if(compatibilityStatus!=null){
+   String detail=RuntimeBackend.status().compatibility();
+   if(!detail.contentEquals(compatibilityStatus.getText()))compatibilityStatus.setText(detail);
+   compatibilityStatus.setVisibility(detail.isEmpty()?View.GONE:View.VISIBLE);
+  }
+  if(importedRevision!=null){
+   RuntimeBackend.Status state=RuntimeBackend.status();
+   if(state.ready()&&importedRevision.equals(state.raw().getString("source_revision"))){
+    importedRevision=null;archiveStatus="配置已导入，手势已同步";
+    if(screen.equals("backup"))render();
+   }
+  }
+ }
  private void checkRoot(boolean force){RootAccess.check(this,force,state->{if(!uiActive||isDestroyed())return;activationTried=false;activationError="";refreshRuntimeRows();pollBackend();});refreshRuntimeRows();}
  private replica.ToolAnimationPreview.Loop animationPreviews;
  private GestureDistancePreview distancePreview;
  private String updateStatus="";
+ private String importedRevision;
  private ReleaseUpdate availableUpdate;
- private final android.content.SharedPreferences.OnSharedPreferenceChangeListener pagePreferenceChanged=(store,key)->{if(pageHost!=null)pageHost.post(()->{if(uiActive&&!isFinishing()&&!isDestroyed()&&!Objects.equals(renderedPageData,pageData()))render();});};
+ private final Runnable refreshPageData=()->{
+  if(uiActive&&!isFinishing()&&!isDestroyed()&&!Objects.equals(renderedPageData,pageData()))render();
+ };
+ private final android.content.SharedPreferences.OnSharedPreferenceChangeListener pagePreferenceChanged=(store,key)->{
+  if(pageHost==null||!uiActive)return;
+  if(trial!=null&&store==prefs&&key!=null&&GestureSnapshot.included(key)){
+   trial.edited();scheduleBackendCheck();
+  }
+  pageHost.removeCallbacks(refreshPageData);pageHost.post(refreshPageData);
+ };
  private void observePageData(boolean observe){for(String name:new String[]{"edgeflow","replica_widgets","edgeflow_launcher"}){android.content.SharedPreferences store=getSharedPreferences(name,0);if(observe)store.registerOnSharedPreferenceChangeListener(pagePreferenceChanged);else store.unregisterOnSharedPreferenceChangeListener(pagePreferenceChanged);}}
  private int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
  private String appName(){return getString(R.string.app_name);}
  @Override public void onCreate(Bundle b){boolean dark=(getResources().getConfiguration().uiMode&48)==32;setTheme(getResources().getIdentifier(dark?"AppThemeDark":"AppTheme","style",getPackageName()));super.onCreate(b);AppPrefs.defaults(this);prefs=AppPrefs.get(this);if(b!=null)restoreNavigation(b);
-  if(this instanceof GestureTrialActivity){screen="trial";trialPackage=getIntent().getStringExtra("application");}
+  if(this instanceof GestureTrialActivity){
+   screen="trial";trialPackage=getIntent().getStringExtra("application");trialEditor=getIntent().getStringExtra("editor");
+   if(b==null)angleMirrored=getIntent().getBooleanExtra("mirrored",false);
+   setResult(RESULT_FIRST_USER);
+  }
   else if(screen.equals("trial")){screen=history.isEmpty()?"home":history.remove(history.size()-1);startTrial(trialPackage);}
   pageHost=new FrameLayout(this);getWindow().setDecorFitsSystemWindows(false);setContentView(pageHost);registerReceiver(serviceStateReceiver,new IntentFilter(getPackageName()+".SERVICE_STATE"),Context.RECEIVER_NOT_EXPORTED);serviceReceiverRegistered=true;render();registerBack();observePageData(true);themeObserver=ColorOsTheme.observe(this,()->runOnUiThread(()->{themeDirty=true;if(uiActive&&!isFinishing()&&!isDestroyed())render();}));migrateWidgetsIfPresent();}
  private void restoreNavigation(Bundle b){
@@ -63,6 +128,7 @@ public class MainActivity extends Activity {
   overridePackage=b.getString("overridePackage");trialPackage=b.getString("trialPackage");moreNavActions=b.getBoolean("moreNavActions");
   if(b.getBundle("shortcutGroups")!=null)shortcutGroups=b.getBundle("shortcutGroups");
   Bundle indexes=b.getBundle("appPositions");if(indexes!=null)for(String route:indexes.keySet())appPositions.put(route,indexes.getInt(route));
+  importedRevision=b.getString("importedRevision");
   archiveStatus=b.getString("archiveStatus","");screen=b.getString("screen","home");ArrayList<String> stack=b.getStringArrayList("history");
   if(stack!=null)history.addAll(stack);
   restoreChoice=b.getString("openChoice");
@@ -95,6 +161,7 @@ public class MainActivity extends Activity {
  }
  @Override public void onSaveInstanceState(Bundle b){
   super.onSaveInstanceState(b);b.putBoolean("motionEntering",motionEntering);b.putString("archiveStatus",archiveStatus);b.putString("screen",screen);b.putStringArrayList("history",new ArrayList<>(history));
+  b.putString("importedRevision",importedRevision);
   b.putString("externalGestureKey",externalGestureKey);b.putBoolean("externalSelect",externalSelect);
   b.putString("colorHandle",colorHandle);b.putBoolean("colorBoth",colorBoth);b.putBoolean("angleMirrored",angleMirrored);
   b.putInt("navigationEditIndex",navigationEditIndex);
@@ -109,7 +176,7 @@ public class MainActivity extends Activity {
   b.putBundle("shortcutGroups",shortcutSession==null?shortcutGroups:shortcutSession.expandedGroups());
  }
  @Override public void onResume(){
-  super.onResume();uiActive=true;previewNavigation=false;boolean first=!resumedOnce;resumedOnce=true;
+  super.onResume();uiActive=true;unavailableChecks=0;previewNavigation=false;boolean first=!resumedOnce;resumedOnce=true;
   if(themeDirty||!first&&!Objects.equals(renderedPageData,pageData()))render();
   else{if(!first&&homeControls!=null)homeControls.refresh(false);refreshGeometryPreview();}
   if(trial!=null)trial.activate();
@@ -171,13 +238,13 @@ public class MainActivity extends Activity {
   if(scroller!=null)scrollPositions.put(screen,scroller.getScrollY());
   history.add(screen);screen=name;render();
  }
- private TextView text(String s,int sp,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(sp);t.setTextColor(color);t.setTypeface(ColorOsTheme.typeface(this,400));t.setIncludeFontPadding(false);t.setGravity(Gravity.CENTER_VERTICAL);return t;}
+ private TextView text(String s,int sp,int color){TextView t=new TextView(this);t.setText(s);if(sp==16||sp==12)t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,sp==16?ColorOsTheme.titleSize(this):ColorOsTheme.summarySize(this));else t.setTextSize(sp);t.setTextColor(color);t.setTypeface(ColorOsTheme.typeface(this,400));t.setIncludeFontPadding(false);t.setGravity(Gravity.CENTER_VERTICAL);return t;}
  private void render(){
   if(distancePreview!=null){distancePreview.clear();distancePreview=null;}
   if(animationPreviews!=null){animationPreviews.stop();animationPreviews=null;}
-  if(trial!=null){trial.deactivate();trial=null;}
+  if(trial!=null){trial.deactivate();trial=null;trialRuntime=null;}
   if(themeDirty&&chooser!=null)chooser.scaffold=null;
-  closeAppDirectory();closeShortcutPage();dismissMenu();homeControls=null;rootStatus=lspStatus=null;colorSwatches.clear();directionSummaries.clear();themeDirty=false;
+  closeAppDirectory();closeShortcutPage();dismissMenu();homeControls=null;rootStatus=lspStatus=compatibilityStatus=null;colorSwatches.clear();directionSummaries.clear();themeDirty=false;
   if(scroller!=null&&screen.equals(renderedScreen))scrollPositions.put(screen,scroller.getScrollY());renderedScreen=screen;
   endGeometryPreview();renderGeneration++;boolean dark=ColorOsTheme.dark(this);
   bg=ColorOsTheme.background(this);card=ColorOsTheme.card(this);fg=ColorOsTheme.text(this);secondary=ColorOsTheme.secondary(this);
@@ -188,6 +255,7 @@ public class MainActivity extends Activity {
   }
   scaffold=new ColorSettingsScaffold(this,pageTitle(),screen.equals("home"),this::onBackPressed);
   if(screen.equals("home"))scaffold.setMore(this::moreMenu,"更多选项");
+  if(uiActive&&(screen.equals("home")||screen.equals("permissions")||screen.equals("trial")||screen.equals("actions")))scheduleBackendCheck();
   scroller=scaffold.scroll;content=scaffold.content;
   switch(screen){
    case "backend":permissions();break;
@@ -209,15 +277,86 @@ public class MainActivity extends Activity {
  private ImageView icon(String name,String description){return icon(name,description,false);}
  private ImageView icon(String name,String description,boolean accent){ImageView view=new ImageView(this);view.setImageDrawable(replica.SystemIcons.raw(this,name));Runnable tint=()->view.setColorFilter(accent?ColorOsTheme.accent(this):ColorOsTheme.text(this));tint.run();ColorOsTheme.watch(view,tint);view.setScaleType(ImageView.ScaleType.FIT_CENTER);view.setContentDescription(description);return view;}
  private LinearLayout card(){return card(content);}
- private LinearLayout card(LinearLayout parent){LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(4),dp(4),dp(4),dp(4));box.setBackground(replica.PanelStyle.shape(this,card,20));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(14);parent.addView(box,lp);return box;}
+ private LinearLayout card(LinearLayout parent){
+  LinearLayout box=new LinearLayout(this);
+  box.setOrientation(LinearLayout.VERTICAL);
+  box.setPadding(dp(4),dp(1),dp(4),dp(1));
+  box.setBackground(replica.PanelStyle.shape(this,card,20));
+  LinearLayout.LayoutParams margin=new LinearLayout.LayoutParams(-1,-2);
+  margin.bottomMargin=dp(14);
+  parent.addView(box,margin);
+  return box;
+ }
  private TextView note(String value){return note(content,value);}
  private TextView note(LinearLayout parent,String value){TextView view=text(value,14,secondary);view.setLineSpacing(0,1.2f);view.setPadding(dp(12),dp(2),dp(12),dp(18));parent.addView(view);return view;}
- private void divider(LinearLayout box){if(box.getChildCount()==0||"settings_divider".equals(box.getChildAt(box.getChildCount()-1).getTag()))return;View line=new View(this);line.setTag("settings_divider");line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);line.setBackgroundColor((fg&0x00ffffff)|0x10000000);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,Math.max(1,dp(.5f)));lp.leftMargin=dp(16);lp.rightMargin=dp(16);box.addView(line,lp);}
- private LinearLayout group(String heading){if(!heading.isEmpty()){TextView label=text(heading,14,secondary);label.setTypeface(ColorOsTheme.typeface(this,500));label.setPadding(dp(6),dp(10),0,dp(8));content.addView(label);}return card();}
- private LinearLayout row(LinearLayout box,String title,String detail){divider(box);LinearLayout row=new LinearLayout(this);row.setBaselineAligned(false);row.setGravity(Gravity.CENTER_VERTICAL);boolean hasDetail=detail!=null&&!detail.isEmpty();row.setPadding(dp(16),dp(hasDetail?10:4),dp(12),dp(hasDetail?10:4));row.setMinimumHeight(dp(hasDetail?64:56));LinearLayout labels=new LinearLayout(this);labels.setOrientation(LinearLayout.VERTICAL);TextView rowTitle=text(title,16,fg);rowTitle.setTypeface(ColorOsTheme.typeface(this,500));rowTitle.setLineSpacing(0,1.05f);labels.addView(rowTitle);if(detail!=null&&!detail.isEmpty()){TextView sub=text(detail,13,secondary);sub.setLineSpacing(0,1.2f);sub.setPadding(0,dp(4),dp(4),0);labels.addView(sub);}row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));box.addView(row);return row;}
- private LinearLayout link(LinearLayout box,String title,String detail,Runnable action){LinearLayout r=row(box,title,detail);ImageView arrow=new ImageView(this);arrow.setImageDrawable(replica.SystemIcons.raw(this,"com.android.settings:ic_arrow_forward"));arrow.setScaleType(ImageView.ScaleType.FIT_CENTER);arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);Runnable tint=()->arrow.setColorFilter(ColorOsTheme.secondary(this));tint.run();ColorOsTheme.watch(arrow,tint);r.addView(arrow,new LinearLayout.LayoutParams(dp(18),dp(18)));r.setContentDescription(title);r.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x15808080),null,replica.PanelStyle.shape(this,Color.WHITE,16)));r.setOnClickListener(v->action.run());return r;}
- private void toggle(LinearLayout box,String title,String detail,String key,boolean def){LinearLayout r=row(box,title,detail);ColorSwitch sw=new ColorSwitch(this);sw.setChecked(prefs.getBoolean(key,def));sw.setContentDescription(title);r.addView(sw);sw.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean(key,on).apply();renderedPageData=pageData();reload();});r.setOnClickListener(v->sw.setChecked(!sw.isChecked()));}
- private void reload(){refreshGeometryPreview();pollBackend();}
+ private void divider(LinearLayout box){
+  if(box.getChildCount()==0||"settings_divider".equals(box.getChildAt(box.getChildCount()-1).getTag()))return;
+  View line=new View(this);
+  line.setTag("settings_divider");
+  line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+  line.setBackgroundColor((fg&0x00ffffff)|0x10000000);
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,Math.max(1,dp(.33f)));
+  lp.leftMargin=lp.rightMargin=dp(12);
+  box.addView(line,lp);
+ }
+ private LinearLayout group(String heading){
+  if(!heading.isEmpty()){
+   TextView label=text(heading,12,secondary);
+   label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,ColorOsTheme.sectionSize(this));
+   label.setTypeface(ColorOsTheme.typeface(this,500));
+   label.setPadding(dp(16),dp(10),dp(16),dp(8));
+   label.setAccessibilityHeading(true);
+   content.addView(label);
+  }
+  return card();
+ }
+ private LinearLayout row(LinearLayout box,String title,String detail){
+  divider(box);
+  LinearLayout row=new LinearLayout(this);
+  row.setBaselineAligned(false);
+  row.setGravity(Gravity.CENTER_VERTICAL);
+  boolean hasDetail=detail!=null&&!detail.isEmpty();
+  int vertical=dp(hasDetail?8:2);
+  // The card already supplies 4 dp. A switch adds another 2 dp inside its tap target.
+  row.setPadding(dp(12),vertical,dp(10),vertical);
+  row.setMinimumHeight(ColorOsTheme.preferenceHeight(row.getContext())+(hasDetail?dp(10):0));
+  LinearLayout labels=new LinearLayout(this);
+  labels.setOrientation(LinearLayout.VERTICAL);
+  TextView rowTitle=text(title,16,fg);
+  rowTitle.setTypeface(ColorOsTheme.typeface(this,500));
+  rowTitle.setLineSpacing(0,1.05f);
+  labels.addView(rowTitle);
+  if(hasDetail){
+   TextView sub=text(detail,12,secondary);
+   sub.setLineSpacing(0,1.2f);
+   sub.setPadding(0,dp(4),dp(4),0);
+   labels.addView(sub);
+  }
+  row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+  box.addView(row);
+  return row;
+ }
+ private LinearLayout link(LinearLayout box,String title,String detail,Runnable action){
+  LinearLayout row=row(box,title,detail);
+  ImageView arrow=new ImageView(this);
+  arrow.setImageDrawable(replica.SystemIcons.raw(this,"com.android.settings:ic_arrow_forward"));
+  arrow.setScaleType(ImageView.ScaleType.FIT_CENTER);
+  arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+  Runnable tint=()->arrow.setColorFilter(ColorOsTheme.tertiary(this));
+  tint.run();
+  ColorOsTheme.watch(arrow,tint);
+  row.addView(arrow,new LinearLayout.LayoutParams(dp(18),dp(18)));
+  row.setContentDescription(title);
+  row.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x15808080),null,replica.PanelStyle.shape(this,Color.WHITE,16)));
+  row.setOnClickListener(v->action.run());
+  return row;
+ }
+ private void toggle(LinearLayout box,String title,String detail,String key,boolean def){LinearLayout r=row(box,title,detail);ColorSwitch sw=new ColorSwitch(this);sw.setChecked(prefs.getBoolean(key,def));sw.setContentDescription(title);r.addView(sw);sw.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean(key,on).apply();renderedPageData=pageData();reload();});r.setOnClickListener(v->sw.commitSelection(!sw.isChecked()));}
+ private void scheduleBackendCheck(){
+  if(!uiActive)return;
+  backendHandler.removeCallbacks(backendPoll);backendHandler.postDelayed(backendPoll,220);
+ }
+ private void reload(){refreshGeometryPreview();scheduleBackendCheck();}
  private void home(){new HomeControls();}
  private void beginListChange(LinearLayout parent){
   android.transition.TransitionManager.endTransitions(parent);
@@ -229,19 +368,18 @@ public class MainActivity extends Activity {
  }
  /** Keep switches, the title and scroll position alive when state changes. */
  private final class HomeControls {
-  final ColorSwitch enabled;final TextView status,add,remove,runtimeSummary;final LinearLayout body,pairsHost;
+  final ColorSwitch enabled;final TextView status,add,remove,runtimeSummary,help;final LinearLayout body,pairsHost;
   final ArrayList<LinearLayout> pairs=new ArrayList<>();final HashMap<String,ColorSwitch> switches=new HashMap<>();final HashMap<String,View> markers=new HashMap<>();
+  final HashMap<String,TextView> actions=new HashMap<>();
   boolean binding;
   HomeControls(){
    homeControls=this;
-   LinearLayout master=card();LinearLayout masterRow=row(master,"",null);status=(TextView)((LinearLayout)masterRow.getChildAt(0)).getChildAt(0);
+   LinearLayout master=card();LinearLayout masterRow=row(master,"边缘手势","已关闭");status=(TextView)((LinearLayout)masterRow.getChildAt(0)).getChildAt(1);
    enabled=new ColorSwitch(MainActivity.this);enabled.setChecked(prefs.getBoolean("enabled",true));enabled.setContentDescription("启用手势");masterRow.addView(enabled);
-   enabled.setOnCheckedChangeListener((v,on)->{if(binding)return;prefs.edit().putBoolean("enabled",on).apply();activationTried=false;activationError="";refresh(false);reload();if(on)checkRoot(false);pollBackend();});masterRow.setOnClickListener(v->enabled.setChecked(!enabled.isChecked()));
+   enabled.setOnCheckedChangeListener((v,on)->{if(binding)return;prefs.edit().putBoolean("enabled",on).apply();activationTried=false;activationError="";refresh(false);reload();if(on)checkRoot(false);pollBackend();});masterRow.setOnClickListener(v->enabled.commitSelection(!enabled.isChecked()));
 
-   TextView help=note("在屏幕左侧或右侧添加手势触钮，以便单手轻松控制手机。\n您可以自定义从各个触钮向不同方向滑动时要执行的操作。");
-   int lineHeight=Math.round(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,20,getResources().getDisplayMetrics()));
-   help.setLineHeight(Math.max(lineHeight,help.getPaint().getFontMetricsInt(null)));
-   LinearLayout runtime=link(card(),"权限与运行",runtimeSummary(),()->{page("permissions");pollBackend();});runtimeSummary=(TextView)((LinearLayout)runtime.getChildAt(0)).getChildAt(1);
+   LinearLayout runtime=link(master,"权限与运行",runtimeSummary(),()->{page("permissions");pollBackend();});runtimeSummary=(TextView)((LinearLayout)runtime.getChildAt(0)).getChildAt(1);
+   help=note("");
    body=new LinearLayout(MainActivity.this);body.setOrientation(LinearLayout.VERTICAL);content.addView(body,new LinearLayout.LayoutParams(-1,-2));
    pairsHost=new LinearLayout(MainActivity.this);pairsHost.setOrientation(LinearLayout.VERTICAL);body.addView(pairsHost,new LinearLayout.LayoutParams(-1,-2));
    LinearLayout controls=new LinearLayout(MainActivity.this);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,dp(48));cp.bottomMargin=dp(20);body.addView(controls,cp);
@@ -251,19 +389,34 @@ public class MainActivity extends Activity {
    link(settings,"触钮范围","宽度、大小和位置",()->page(HandleSettings.pairCount(prefs)==1&&HandleSettings.linked(prefs,"left")?"range_left":"ranges"));
    link(settings,"面板与工具","快速工具、小组件和其他手势面板",()->page("panels"));
    link(settings,"手势设置","方向、距离和振动",()->page("gestures"));
+   link(settings,"手势试划","查看识别结果，调整距离和时间",()->startTrial(null));
    link(settings,"高级设置","应用例外与隐藏条件",()->page("advanced"));
    refresh(false);
+  }
+  void refreshStatus(){
+   boolean active=enabled.isChecked();
+   updateLabel(status,!active?"已关闭":RootAccess.granted()?RuntimeBackend.status().homeLabel():"等待授权");
+   updateLabel(runtimeSummary,runtimeSummary());
+   String guide="";
+   if(!active)guide="开启后，可以从屏幕边缘向内滑动，执行下方设置的操作。";
+   else if(!RootAccess.granted()&&RootAccess.state()!=RootAccess.State.CHECKING&&RootAccess.state()!=RootAccess.State.UNKNOWN)
+    guide="请在「权限与运行」中检查 Root 授权和 LSPosed 作用域。";
+   else if(!switches.isEmpty()&&switches.values().stream().noneMatch(ColorSwitch::isChecked))
+    guide="先开启一个触钮，再从对应的屏幕边缘向内滑动。";
+   updateLabel(help,guide);help.setVisibility(guide.isEmpty()?View.GONE:View.VISIBLE);
+  }
+  void updateActions(){
+   for(TextView label:actions.values())updateLabel(label,overviewTitle((String)label.getTag()));
   }
   void refresh(boolean animate){
    if(homeControls!=this)return;binding=true;
    try{
     int count=HandleSettings.pairCount(prefs);if(animate)beginListChange(body);
-    while(pairs.size()>count){int index=pairs.size()-1;String prefix=index==1?"extra_":"extra2_";switches.remove(prefix+"left");switches.remove(prefix+"right");markers.remove(prefix+"left");markers.remove(prefix+"right");pairsHost.removeView(pairs.remove(index));}
+    while(pairs.size()>count){int index=pairs.size()-1;String prefix=index==1?"extra_":"extra2_";switches.remove(prefix+"left");switches.remove(prefix+"right");markers.remove(prefix+"left");markers.remove(prefix+"right");actions.keySet().removeIf(k->k.startsWith("action_"+prefix));pairsHost.removeView(pairs.remove(index));}
     while(pairs.size()<count){int index=pairs.size();LinearLayout pair=card(pairsHost);pairs.add(pair);String prefix=index==0?"":index==1?"extra_":"extra2_";handleRow(pair,prefix+"left");handleRow(pair,prefix+"right");}
-    boolean active=prefs.getBoolean("enabled",true);enabled.setChecked(active);status.setText(!active?"已关闭":RootAccess.granted()?RuntimeBackend.status().homeLabel():"等待授权");
-    runtimeSummary.setText(runtimeSummary());
-
+    boolean active=prefs.getBoolean("enabled",true);enabled.setChecked(active);
     for(Map.Entry<String,ColorSwitch> item:switches.entrySet()){String id=item.getKey();boolean on=prefs.getBoolean(id+"_enabled",!GestureHandleConfig.isExtra(id));item.getValue().setChecked(on);setGroupMarker(markers.get(id),id,on);}
+    refreshStatus();
     enableTree(pairsHost,active);pairsHost.setAlpha(active?1:.4f);
     add.setEnabled(active&&count<3);remove.setVisibility(count>1?View.VISIBLE:View.GONE);remove.setEnabled(active&&count>1);add.setAlpha(count<3?1:.35f);remove.setAlpha(count>1?1:.35f);
    }finally{binding=false;}refreshGeometryPreview();
@@ -271,9 +424,50 @@ public class MainActivity extends Activity {
  }
  private void enableTree(View v,boolean enabled){v.setEnabled(enabled);if(v instanceof ViewGroup)for(int i=0;i<((ViewGroup)v).getChildCount();i++)enableTree(((ViewGroup)v).getChildAt(i),enabled);}
  private TextView button(String title,Runnable action){TextView t=text(title,15,ColorOsTheme.accent(this));t.setGravity(Gravity.CENTER);t.setBackground(ColorDialogBuilder.touchBackground(this,card,24));t.setContentDescription(title);t.setOnClickListener(v->action.run());return t;}
- private String handleTitle(String id){String name=GestureHandleConfig.isLeft(id)?"左侧触钮":"右侧触钮";return name+(id.startsWith("extra2_")?" 3":id.startsWith("extra_")?" 2":"");}
- private String handleSummary(String id){ArrayList<String> actions=new ArrayList<>();for(boolean longer:new boolean[]{false,true}){if(longer&&!prefs.getBoolean(id+"_long_enabled",true))continue;for(String direction:new String[]{"straight","up","down"}){String action=AppPrefs.action(this,id,direction,longer);if(!action.equals("none"))actions.add(actionTitle(action));}}return actions.isEmpty()?"未设置操作":android.text.TextUtils.join("、",actions);}
- private void handleRow(LinearLayout box,String id){boolean extra=GestureHandleConfig.isExtra(id);LinearLayout r=row(box,handleTitle(id),handleSummary(id));LinearLayout labels=(LinearLayout)r.getChildAt(0);TextView summary=(TextView)labels.getChildAt(1);summary.setMaxLines(2);summary.setEllipsize(android.text.TextUtils.TruncateAt.END);View color=new View(this);setGroupMarker(color,id,prefs.getBoolean(id+"_enabled",!extra));color.setContentDescription(handleTitle(id)+"区域标识");LinearLayout.LayoutParams colorLp=new LinearLayout.LayoutParams(dp(25),dp(25));colorLp.leftMargin=dp(10);colorLp.rightMargin=dp(12);r.addView(color,colorLp);ColorSwitch sw=new ColorSwitch(this);sw.setChecked(prefs.getBoolean(id+"_enabled",!extra));sw.setContentDescription("启用"+handleTitle(id));r.addView(sw);if(homeControls!=null){homeControls.switches.put(id,sw);homeControls.markers.put(id,color);}sw.setOnCheckedChangeListener((v,on)->{if(homeControls!=null&&homeControls.binding)return;prefs.edit().putBoolean(id+"_enabled",on).apply();setGroupMarker(color,id,on);reload();refreshGeometryPreview();});r.setContentDescription(handleTitle(id));r.setOnClickListener(v->page(id));}
+ private String handleTitle(String id){return GestureMapping.handleTitle(id);}
+ private static final String[] DIRECTIONS={"straight","up","down"};
+ private static int directionRotation(String id,int i){return GestureHandleConfig.isLeft(id)?(i==0?180:i==1?135:225):(i==0?0:i==1?45:-45);}
+ private String overviewTitle(String action){return "none".equals(action)?"无":actionTitle(action);}
+ private void overviewLine(LinearLayout parent,String id,boolean longer,Map<String,?> config){
+  LinearLayout line=new LinearLayout(this);line.setBaselineAligned(false);line.setGravity(Gravity.TOP);
+  line.setPadding(dp(12),0,dp(12),dp(6));parent.addView(line);
+  TextView caption=text(longer?"长滑":"短滑",12,secondary);caption.setPadding(0,0,dp(10),0);line.addView(caption);
+  boolean stack=getResources().getConfiguration().screenWidthDp*getResources().getDisplayMetrics().density<dp(104)+ColorOsTheme.summarySize(this)*18;
+  LinearLayout cells=new LinearLayout(this);cells.setBaselineAligned(false);
+  cells.setOrientation(stack?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
+  line.addView(cells,new LinearLayout.LayoutParams(0,-2,1));
+  for(int i=0;i<DIRECTIONS.length;i++){
+   String action=GestureHandleConfig.resolveAction(config,null,id,DIRECTIONS[i],longer);
+   TextView value=text(overviewTitle(action),12,secondary);value.setTag(action);
+   value.setLineSpacing(0,1.08f);value.setPadding(0,0,dp(2),stack&&i<2?dp(4):0);
+   android.graphics.drawable.RotateDrawable arrow=new android.graphics.drawable.RotateDrawable();
+   arrow.setDrawable(replica.SystemIcons.raw(this,"status_bar_qs_back_arrow"));
+   arrow.setFromDegrees(directionRotation(id,i));arrow.setToDegrees(directionRotation(id,i));arrow.setLevel(10000);
+   arrow.setTint(secondary);arrow.setBounds(0,0,dp(15),dp(15));
+   if(getResources().getConfiguration().getLayoutDirection()==View.LAYOUT_DIRECTION_RTL)value.setCompoundDrawables(null,null,arrow,null);
+   else value.setCompoundDrawables(arrow,null,null,null);
+   value.setCompoundDrawablePadding(dp(2));
+   cells.addView(value,stack?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(0,-2,1));
+   homeControls.actions.put(GestureHandleConfig.actionKey(id,DIRECTIONS[i],longer),value);
+  }
+ }
+ private void handleRow(LinearLayout box,String id){
+  divider(box);LinearLayout item=new LinearLayout(this);item.setOrientation(LinearLayout.VERTICAL);
+  item.setPadding(0,0,0,dp(6));item.setBackground(ColorDialogBuilder.touchBackground(this,Color.TRANSPARENT,16));
+  box.addView(item);Map<String,?> config=prefs.getAll();boolean active=GestureHandleConfig.flag(config,id+"_enabled",!GestureHandleConfig.isExtra(id));
+  LinearLayout header=row(item,handleTitle(id),null);
+  View color=new View(this);color.setContentDescription(handleTitle(id)+"区域标识");
+  LinearLayout.LayoutParams dot=new LinearLayout.LayoutParams(dp(10),dp(10));dot.rightMargin=dp(12);header.addView(color,dot);
+  ColorSwitch sw=new ColorSwitch(this);sw.setChecked(active);sw.setContentDescription("启用"+handleTitle(id));header.addView(sw);
+  overviewLine(item,id,false,config);
+  if(GestureHandleConfig.flag(config,id+"_long_enabled",true))overviewLine(item,id,true,config);
+  HomeControls owner=homeControls;owner.switches.put(id,sw);owner.markers.put(id,color);
+  sw.setOnCheckedChangeListener((v,on)->{
+   if(homeControls!=owner||owner.binding)return;
+   prefs.edit().putBoolean(id+"_enabled",on).apply();setGroupMarker(color,id,on);owner.refreshStatus();reload();
+  });
+  item.setContentDescription(handleTitle(id));item.setOnClickListener(v->page(id));
+ }
  private void dismissMenu(){if(openMenu!=null){openMenu.dismissImmediately();openMenu=null;}}
  private void removePair(){
   int count=HandleSettings.pairCount(prefs);if(count<=1||homeControls==null)return;
@@ -301,6 +495,8 @@ public class MainActivity extends Activity {
   LinearLayout required=group("必需授权");
   LinearLayout rootRow=link(required,"Root",RootAccess.summary()+" · 高级材质、系统动作",()->checkRoot(true));rootStatus=(TextView)((LinearLayout)rootRow.getChildAt(0)).getChildAt(1);
   LinearLayout lspRow=link(required,"LSPosed",lspSummary()+" · 手势识别、输入控制",()->{Intent launch=getPackageManager().getLaunchIntentForPackage("org.lsposed.manager");if(launch!=null)open(launch);else toast("请从 LSPosed 通知打开管理器");});lspStatus=(TextView)((LinearLayout)lspRow.getChildAt(0)).getChildAt(1);
+  compatibilityStatus=note("");
+  refreshRuntimeRows();
   note("在 LSPosed 中启用 Color Hand Operation，作用域为系统框架和系统界面，重启后生效。连接状态会自动刷新。");
   LinearLayout service=group("后台运行");
   link(service,"后台运行",getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())?"已允许后台运行":"允许不受电池优化限制",()->open(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,Uri.parse("package:"+getPackageName()))));
@@ -367,16 +563,17 @@ public class MainActivity extends Activity {
  private void preview(String id){RuntimeBackend.preview(this,id,replica.NativeState.defaultGesture(this),error->{if(error!=null)toast(error);});}
  private void side(String id){
   LinearLayout shortActions=group("短距离滑动");directionRows(shortActions,id,false);
-  LinearLayout longActions=group("");LinearLayout switchRow=row(longActions,"长距离滑动","当执行较长距离滑动并用手指按住屏幕时，执行不同的操作。");ColorSwitch longer=new ColorSwitch(this);longer.setChecked(prefs.getBoolean(id+"_long_enabled",true));longer.setContentDescription("长距离滑动");switchRow.addView(longer);
+  LinearLayout longActions=group("");LinearLayout switchRow=row(longActions,"长距离滑动","滑到长滑距离并按住，可执行另一组操作。");ColorSwitch longer=new ColorSwitch(this);longer.setChecked(prefs.getBoolean(id+"_long_enabled",true));longer.setContentDescription("长距离滑动");switchRow.addView(longer);
   divider(longActions);View longLine=longActions.getChildAt(longActions.getChildCount()-1);LinearLayout longRows=new LinearLayout(this);longRows.setOrientation(LinearLayout.VERTICAL);longActions.addView(longRows);directionRows(longRows,id,true);longRows.setVisibility(longer.isChecked()?View.VISIBLE:View.GONE);longLine.setVisibility(longer.isChecked()?View.VISIBLE:View.GONE);
-  longer.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean(id+"_long_enabled",on).apply();beginListChange(content);longRows.setVisibility(on?View.VISIBLE:View.GONE);longLine.setVisibility(on?View.VISIBLE:View.GONE);reload();});switchRow.setOnClickListener(v->longer.setChecked(!longer.isChecked()));
+  longer.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean(id+"_long_enabled",on).apply();beginListChange(content);longRows.setVisibility(on?View.VISIBLE:View.GONE);longLine.setVisibility(on?View.VISIBLE:View.GONE);reload();});switchRow.setOnClickListener(v->longer.commitSelection(!longer.isChecked()));
   LinearLayout adjust=group("触钮设置");LinearLayout align=row(adjust,"对齐触钮","左侧和右侧保持相同的尺寸和位置");ColorSwitch linked=new ColorSwitch(this);linked.setChecked(HandleSettings.linked(prefs,id));linked.setContentDescription("对齐触钮");align.addView(linked);
   link(adjust,"触钮范围","宽度、大小和位置",()->page("range_"+id));
+  link(adjust,"手势试划","查看识别结果",()->startTrial(null));
   linked.setOnCheckedChangeListener((v,on)->{
    endGeometryPreview();if(on)HandleSettings.write(prefs,id,HandleSettings.read(prefs,id),true);
-   prefs.edit().putBoolean(HandleSettings.linkedKey(id),on).apply();reload();refreshGeometryPreview();
+   prefs.edit().putBoolean(HandleSettings.linkedKey(id),on).apply();reload();
   });
-  align.setOnClickListener(v->linked.setChecked(!linked.isChecked()));
+  align.setOnClickListener(v->linked.commitSelection(!linked.isChecked()));
  }
  private String rangeHandle(){
   if(!screen.startsWith("range_"))return null;
@@ -434,26 +631,20 @@ public class MainActivity extends Activity {
    default -> style.title;
   };
  }
+ private void segments(String first,String second,boolean secondSelected,java.util.function.Consumer<Boolean> action){
+  replica.ColorPhaseTabs tabs=new replica.ColorPhaseTabs(this,first,second,secondSelected,action);
+  LinearLayout.LayoutParams margin=new LinearLayout.LayoutParams(-1,-2);
+  margin.bottomMargin=dp(14);
+  content.addView(tabs,margin);
+ }
  private void animationOptions(replica.ToolAnimation tool){
-  replica.ColorPhaseTabs tabs=new replica.ColorPhaseTabs(this,motionEntering);
-  tabs.setBackground(replica.PanelStyle.shape(this,card,16));
-  LinearLayout.LayoutParams margin=new LinearLayout.LayoutParams(-1,-2);margin.bottomMargin=dp(14);content.addView(tabs,margin);
-  FrameLayout host=new FrameLayout(this);content.addView(host,new LinearLayout.LayoutParams(-1,-2));
-  for(boolean enter:new boolean[]{true,false}){
-   String label=enter?"入场":"退场";
-   TextView tab=text(label,15,motionEntering==enter?ColorOsTheme.accent(this):secondary);
-   tab.setGravity(Gravity.CENTER);tab.setSelected(motionEntering==enter);tab.setFocusable(true);
-   tab.setOnClickListener(v->{
-    if(motionEntering==enter)return;
-    motionEntering=enter;tabs.select(enter);
-    for(int i=0;i<tabs.getChildCount();i++){
-     TextView labelView=(TextView)tabs.getChildAt(i);labelView.setSelected(labelView==tab);
-     labelView.setTextColor(labelView==tab?ColorOsTheme.accent(this):secondary);
-    }
-    animationChoices(tool,host,enter);resumeAnimationPreviews();
-   });
-   tabs.addView(tab,new LinearLayout.LayoutParams(0,dp(40),1));
-  }
+  FrameLayout host=new FrameLayout(this);
+  segments("入场","退场",!motionEntering,exit->{
+   motionEntering=!exit;
+   animationChoices(tool,host,motionEntering);
+   resumeAnimationPreviews();
+  });
+  content.addView(host,new LinearLayout.LayoutParams(-1,-2));
   animationChoices(tool,host,motionEntering);
  }
  private void animationChoices(replica.ToolAnimation tool,FrameLayout host,boolean enter){
@@ -480,7 +671,7 @@ public class MainActivity extends Activity {
    row.addView(preview,new LinearLayout.LayoutParams(dp(72),dp(48)));
    LinearLayout names=new LinearLayout(this);names.setOrientation(LinearLayout.VERTICAL);names.setPadding(dp(12),0,0,0);
    TextView title=text(style.title,16,fg);title.setTypeface(ColorOsTheme.typeface(this,500));names.addView(title);
-   TextView hint=text(animationDescription(tool,style),13,secondary);hint.setPadding(0,dp(3),0,0);names.addView(hint);
+   TextView hint=text(animationDescription(tool,style),12,secondary);hint.setPadding(0,dp(3),0,0);names.addView(hint);
    row.addView(names,new LinearLayout.LayoutParams(0,-2,1));
    replica.ColorRadioButton radio=new replica.ColorRadioButton(this);radio.setChecked(style==selected);
    radio.setClickable(false);radio.setFocusable(false);radio.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -492,7 +683,8 @@ public class MainActivity extends Activity {
     }
    });
    row.setOnClickListener(v->{
-    tool.select(prefs,enter,style);
+    if(radio.isChecked())return;
+    tool.select(prefs,enter,style);ColorOsTheme.selectionFeedback(row);
     for(replica.ColorRadioButton item:radios){item.setChecked(item==radio);((View)item.getParent()).setStateDescription(item.isChecked()?"已选择":"未选择");}
     renderedPageData=pageData();
    });
@@ -500,24 +692,67 @@ public class MainActivity extends Activity {
   note(body,"选择「工具默认」时，各工具采用自己的样式。");
   LinearLayout footer=card(body);String phase=enter?"入场":"退场";
   TextView all=button("将"+phase+"动画应用到所有工具",()->{tool.applyToAll(prefs,enter);renderedPageData=pageData();toast("已应用到所有工具的"+phase+"动画");});
-  footer.addView(all,new LinearLayout.LayoutParams(-1,dp(48)));
+  all.setMinHeight(dp(48));
+  all.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED);
+  all.setPadding(dp(12),dp(10),dp(12),dp(10));
+  footer.addView(all,new LinearLayout.LayoutParams(-1,-2));
  }
- private void directionRows(LinearLayout box,String id,boolean longer){String[] directions={"straight","up","down"};for(int i=0;i<3;i++){String direction=directions[i];String name=i==0?(GestureHandleConfig.isLeft(id)?"直线向右":"直线向左"):i==1?"对角线向上":"对角线向下";LinearLayout r=row(box,name,actionTitle(AppPrefs.action(this,id,direction,longer)));bindDirectionSummary(r,id,direction,longer);ImageView arrow=icon("status_bar_qs_back_arrow",null,true);arrow.setPadding(dp(9),dp(9),dp(9),dp(9));arrow.setRotation(GestureHandleConfig.isLeft(id)?(i==0?180:i==1?135:225):(i==0?0:i==1?45:-45));arrow.setColorFilter(ColorOsTheme.accent(this));FrameLayout iconContainer=new FrameLayout(this);iconContainer.setBackground(replica.PanelStyle.shape(this,(ColorOsTheme.accent(this)&0x00ffffff)|0x12000000,longer?12:22));iconContainer.addView(arrow,new FrameLayout.LayoutParams(-1,-1));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(42),dp(42));lp.rightMargin=dp(16);r.addView(iconContainer,0,lp);r.setContentDescription((longer?"长滑":"短滑")+name);r.setOnClickListener(v->chooseAction(GestureHandleConfig.actionKey(id,direction,longer)));if(i<2)divider(box);}}
+ private void directionIcon(LinearLayout row,String id,int direction,boolean longer,boolean highlighted){
+  ImageView arrow=icon("status_bar_qs_back_arrow",null,true);
+  arrow.setPadding(dp(9),dp(9),dp(9),dp(9));arrow.setRotation(directionRotation(id,direction));
+  FrameLayout tile=new FrameLayout(this);
+  int color=highlighted?ColorOsTheme.accent(this):secondary;
+  arrow.setColorFilter(color);
+  tile.setBackground(replica.PanelStyle.shape(this,(color&0x00ffffff)|0x12000000,longer?12:22));
+  tile.addView(arrow,new FrameLayout.LayoutParams(-1,-1));
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(42),dp(42));lp.rightMargin=dp(16);row.addView(tile,0,lp);
+ }
+ private void directionRows(LinearLayout box,String id,boolean longer){
+  for(int i=0;i<DIRECTIONS.length;i++){
+   String direction=DIRECTIONS[i];
+   String name=i==0?(GestureHandleConfig.isLeft(id)?"直线向右":"直线向左"):i==1?"对角线向上":"对角线向下";
+   LinearLayout r=row(box,name,actionTitle(AppPrefs.action(this,id,direction,longer)));
+   bindDirectionSummary(r,id,direction,longer);directionIcon(r,id,i,longer,true);
+   r.setContentDescription((longer?"长滑":"短滑")+name);
+   r.setBackground(ColorDialogBuilder.touchBackground(this,Color.TRANSPARENT,16));
+   r.setOnClickListener(v->chooseAction(GestureHandleConfig.actionKey(id,direction,longer)));
+  }
+ }
  private void bindDirectionSummary(LinearLayout row,String id,String direction,boolean longer){TextView summary=(TextView)((LinearLayout)row.getChildAt(0)).getChildAt(1);directionSummaries.put(GestureHandleConfig.actionKey(id,direction,longer),()->summary.setText(actionTitle(AppPrefs.action(this,id,direction,longer))));}
  private void refreshDirectionSummaries(){for(Runnable bind:directionSummaries.values())bind.run();}
  private interface NumberEdit{void save(float value);}
  private LinearLayout sliderBody(LinearLayout box,String title,String description){
-  divider(box);LinearLayout wrap=new LinearLayout(this);wrap.setOrientation(LinearLayout.VERTICAL);wrap.setPadding(dp(16),dp(10),dp(16),dp(4));box.addView(wrap);TextView label=text(title,16,fg);label.setTypeface(ColorOsTheme.typeface(this,500));wrap.addView(label);
-  if(description!=null&&!description.isEmpty()){TextView detail=text(description,13,secondary);detail.setLineSpacing(0,1.2f);detail.setPadding(0,dp(2),0,0);wrap.addView(detail);}return wrap;
+  divider(box);LinearLayout wrap=new LinearLayout(this);wrap.setOrientation(LinearLayout.VERTICAL);wrap.setPadding(dp(12),dp(10),dp(12),dp(4));box.addView(wrap);TextView label=text(title,16,fg);label.setTypeface(ColorOsTheme.typeface(this,500));wrap.addView(label);
+  if(description!=null&&!description.isEmpty()){TextView detail=text(description,12,secondary);detail.setLineSpacing(0,1.2f);detail.setPadding(0,dp(2),0,0);wrap.addView(detail);}return wrap;
  }
  private interface NumberLabel{String text(float value);}
  private void valueSlider(LinearLayout box,String title,float value,float min,float max,String unit,String low,String high,NumberEdit edit){editableSlider(box,title,null,title,value,min,max,1000,low,high,v->format(v,unit,false),edit);}
  private void editableSlider(LinearLayout box,String title,String description,String accessibilityLabel,float value,float min,float max,int steps,String low,String high,NumberLabel labeler,NumberEdit edit){
   LinearLayout wrap=sliderBody(box,title,description);TextView number=sliderEndpoints(wrap,accessibilityLabel,low,high,labeler.text(value));ColorSlider seek=new ColorSlider(this);seek.setMax(steps);seek.setProgress(Math.round((value-min)/(max-min)*steps));seek.setContentDescription(accessibilityLabel);seek.setStateDescription(number.getText());wrap.addView(seek,settingsSliderLayout());
   final boolean[] cancelled={false},tracking={false};seek.setOnTouchListener((v,e)->{if(e.getActionMasked()==MotionEvent.ACTION_DOWN)cancelled[0]=false;if(e.getActionMasked()==MotionEvent.ACTION_CANCEL)cancelled[0]=true;return false;});
-  seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){float current=value,committed=value;public void onProgressChanged(SeekBar b,int p,boolean user){current=min+(max-min)*p/steps;sliderNumber(number,seek,labeler.text(current));if(user&&!tracking[0]){edit.save(current);committed=current;reload();}}public void onStartTrackingTouch(SeekBar b){tracking[0]=true;cancelled[0]=false;}public void onStopTrackingTouch(SeekBar b){tracking[0]=false;if(!sliderCancelled(b,cancelled[0])){edit.save(current);committed=current;reload();}else seek.setProgress(Math.round((committed-min)/(max-min)*steps));}});
+  // The trial reuses only the hold-duration editor. Other numeric editors have no gesture meter.
+  GestureTrial holdPreview=screen.equals("trial")?trial:null;
+  seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+   float current=value,committed=value;
+   public void onProgressChanged(SeekBar b,int p,boolean user){
+    current=min+(max-min)*p/steps;sliderNumber(number,seek,labeler.text(current));
+    if(user&&!tracking[0]){edit.save(current);committed=current;reload();}
+    else if(user&&holdPreview!=null)holdPreview.previewThreshold("long_delay_ms",current);
+   }
+   public void onStartTrackingTouch(SeekBar b){tracking[0]=true;cancelled[0]=false;}
+   public void onStopTrackingTouch(SeekBar b){
+    tracking[0]=false;
+    if(!sliderCancelled(b,cancelled[0])){edit.save(current);committed=current;reload();}
+    else seek.setProgress(Math.round((committed-min)/(max-min)*steps));
+    if(holdPreview!=null)holdPreview.finishThreshold();
+   }
+  });
  }
- private void setGroupMarker(View view,String id,boolean enabled){int color=HandlePreviewView.groupColor(this,id);view.setBackground(replica.PanelStyle.shape(this,enabled&&prefs.getBoolean("enabled",true)?(color&0x00ffffff)|(ColorOsTheme.dark(this)?0x55000000:0x44000000):Color.TRANSPARENT,14));}
+ private void setGroupMarker(View view,String id,boolean enabled){
+  int tone=enabled&&prefs.getBoolean("enabled",true)?HandlePreviewView.groupColor(this,id)|0xff000000:ColorOsTheme.tertiary(this);
+  if(view.getTag() instanceof Integer old&&old==tone)return;
+  view.setTag(tone);view.setBackground(replica.PanelStyle.shape(this,tone,5));
+ }
  private interface GeometryDisplay{void show(HandleSettings.Geometry value);}
  private final class GeometryControls{
   final String id;final boolean linked;final ArrayList<GeometryDisplay> displays=new ArrayList<>();
@@ -526,7 +761,7 @@ public class MainActivity extends Activity {
   void restore(){show(HandleSettings.read(prefs,id));refreshGeometryPreview();}
   void commit(HandleSettings.Geometry value,int property){
    if(property==3)HandleSettings.writeLandscapeWidth(prefs,id,value,linked);else HandleSettings.write(prefs,id,value,linked);
-   show(HandleSettings.read(prefs,id));reload();refreshGeometryPreview();
+   show(HandleSettings.read(prefs,id));reload();
   }
  }
  private void geometry(LinearLayout box,String id,boolean linked){
@@ -539,7 +774,7 @@ public class MainActivity extends Activity {
   GeometryDisplay visibility=g->landscape.setVisibility(g.landscapeWidth>0?View.VISIBLE:View.GONE);
   controls.displays.add(visibility);visibility.show(HandleSettings.read(prefs,id));
   separate.setOnCheckedChangeListener((v,on)->{HandleSettings.Geometry g=HandleSettings.read(prefs,id);controls.commit(g.withLandscapeWidth(on?g.width:0),3);});
-  modeRow.setOnClickListener(v->separate.setChecked(!separate.isChecked()));
+  modeRow.setOnClickListener(v->separate.commitSelection(!separate.isChecked()));
   geometrySlider(box,"大小","小","大",controls,1);
   geometrySlider(box,"位置","低","高",controls,2);
   LinearLayout colorRow=row(box,"触钮颜色",null);ColorSwatch swatch=new ColorSwatch(handleColor(id));colorSwatches.put(id,swatch);colorRow.addView(swatch,new LinearLayout.LayoutParams(dp(30),dp(30)));colorRow.setContentDescription("触钮颜色");colorRow.setBackground(ColorDialogBuilder.touchBackground(this,Color.TRANSPARENT,16));colorRow.setOnClickListener(v->showColorPalette(id,linked));
@@ -566,17 +801,42 @@ public class MainActivity extends Activity {
  }
  private void refreshGeometryPreview(){showGeometryPreview(null,false,null);}
  private void showGeometryPreview(String changed,boolean both,HandleSettings.Geometry draft){
-  if(!uiActive||previewNavigation){endGeometryPreview();return;}
-   var values=HandleSettings.previewRegions(prefs,screen.equals("trial")?"home":rangeHandle()==null?screen:rangeHandle(),changed,both,draft);
-   Bundle regions=new Bundle(),colors=new Bundle();values.forEach((id,region)->{regions.putFloatArray(id,region);colors.putInt(id,HandlePreviewView.groupColor(this,id));});
-   if(previewPublish!=null)backendHandler.removeCallbacks(previewPublish);
-   previewPublish=()->{Bundle data=new Bundle();data.putBinder("owner",lspPreviewOwner);data.putBundle("regions",regions);data.putBundle("colors",colors);Bundle outer=new Bundle();outer.putBundle("preview",data);RuntimeBackend.signal(this,"settings_preview",outer);};
-   backendHandler.postDelayed(previewPublish,16);
+  if(!uiActive||previewNavigation||pageHost==null){endGeometryPreview();return;}
+  previewHandle=changed;previewBoth=both;previewDraft=draft;
+  if(!previewScheduled){previewScheduled=true;pageHost.postOnAnimation(previewPublish);}
  }
- private void endGeometryPreview(){if(previewPublish!=null)backendHandler.removeCallbacks(previewPublish);Bundle data=new Bundle();data.putBinder("owner",lspPreviewOwner);Bundle outer=new Bundle();outer.putBundle("preview",data);RuntimeBackend.signal(this,"settings_preview",outer);}
+ private void publishGeometry(){
+  previewScheduled=false;
+  if(!uiActive||previewNavigation){endGeometryPreview();return;}
+  String range=rangeHandle(),page=screen.equals("trial")?"home":range==null?screen:range;
+  var values=HandleSettings.previewRegions(prefs,page,previewHandle,previewBoth,previewDraft);
+  if(values.isEmpty()){endGeometryPreview();return;}
+  Bundle regions=new Bundle(),colors=new Bundle();
+  boolean changed=publishedRegions==null||publishedRegions.size()!=values.size();
+  for(var entry:values.entrySet()){
+   String id=entry.getKey();
+   boolean editing=draftColorHandle!=null&&(id.equals(draftColorHandle)||draftColorBoth&&id.equals(HandleSettings.peer(draftColorHandle)));
+   int color=editing?draftColor:(HandlePreviewView.groupColor(this,id)&0xffffff)|0x88000000;
+   regions.putFloatArray(id,entry.getValue());colors.putInt(id,color);
+   if(!changed)changed=publishedColors.getInt(id)!=color||!Arrays.equals(publishedRegions.getFloatArray(id),entry.getValue());
+  }
+  if(!changed)return;
+  publishedRegions=regions;publishedColors=colors;sendGeometry(regions,colors);
+ }
+ private void sendGeometry(Bundle regions,Bundle colors){
+  Bundle data=new Bundle();data.putBinder("owner",lspPreviewOwner);
+  if(regions!=null){data.putBundle("regions",regions);data.putBundle("colors",colors);}
+  Bundle outer=new Bundle();outer.putBundle("preview",data);RuntimeBackend.signal(this,"settings_preview",outer);
+ }
+ private void endGeometryPreview(){
+  if(previewScheduled){pageHost.removeCallbacks(previewPublish);previewScheduled=false;}
+  previewHandle=null;previewDraft=null;previewBoth=false;
+  if(publishedRegions==null)return;
+  publishedRegions=publishedColors=null;sendGeometry(null,null);
+ }
  private void registerBack(){
   if(android.os.Build.VERSION.SDK_INT>=34){backCallback=new android.window.OnBackAnimationCallback(){
-   public void onBackStarted(android.window.BackEvent event){previewNavigation=true;endGeometryPreview();pageMotion.cancel();}
+   public void onBackStarted(android.window.BackEvent event){previewNavigation=true;endGeometryPreview();}
    public void onBackProgressed(android.window.BackEvent event){if(!screen.equals("home"))pageMotion.progress(event.getProgress(),event.getSwipeEdge());}
    public void onBackCancelled(){previewNavigation=false;pageMotion.cancelBack();refreshGeometryPreview();}
    public void onBackInvoked(){onBackPressed();}
@@ -586,19 +846,29 @@ public class MainActivity extends Activity {
  private int handleColor(String id){return prefs.getInt(id+"_color",prefs.getInt("handle_color",0xff188dff));}
  private final class ColorSwatch extends View{
   private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);private int value;
+  private final android.graphics.Path clip=new android.graphics.Path();
   ColorSwatch(int color){super(MainActivity.this);setColor(color);ColorOsTheme.watch(this,this::invalidate);}
   void setColor(int color){value=color;setContentDescription(String.format(java.util.Locale.ROOT,"#%08X",color));invalidate();}
-  @Override protected void onDraw(android.graphics.Canvas canvas){super.onDraw(canvas);float x=getWidth()/2f,y=getHeight()/2f,r=Math.min(x,y)-dp(1);if(r<=0)return;android.graphics.Path clip=new android.graphics.Path();clip.addCircle(x,y,r,android.graphics.Path.Direction.CW);int saved=canvas.save();canvas.clipPath(clip);int cell=Math.max(1,dp(6));boolean dark=ColorOsTheme.dark(MainActivity.this);paint.setStyle(android.graphics.Paint.Style.FILL);for(int row=0;row<getHeight();row+=cell)for(int col=0;col<getWidth();col+=cell){paint.setColor(((row/cell+col/cell)&1)==0?(dark?0xff454951:0xffe8ecf2):(dark?0xff656b76:0xffc5cdd8));canvas.drawRect(col,row,col+cell,row+cell,paint);}paint.setColor(value);canvas.drawCircle(x,y,r,paint);canvas.restoreToCount(saved);paint.setStyle(android.graphics.Paint.Style.STROKE);paint.setStrokeWidth(dp(1));paint.setColor((ColorOsTheme.secondary(MainActivity.this)&0xffffff)|0x30000000);canvas.drawCircle(x,y,r,paint);}
+  @Override protected void onDraw(android.graphics.Canvas canvas){super.onDraw(canvas);float x=getWidth()/2f,y=getHeight()/2f,r=Math.min(x,y)-dp(1);if(r<=0)return;clip.rewind();clip.addCircle(x,y,r,android.graphics.Path.Direction.CW);int saved=canvas.save();canvas.clipPath(clip);int cell=Math.max(1,dp(6));boolean dark=ColorOsTheme.dark(MainActivity.this);paint.setStyle(android.graphics.Paint.Style.FILL);for(int row=0;row<getHeight();row+=cell)for(int col=0;col<getWidth();col+=cell){paint.setColor(((row/cell+col/cell)&1)==0?(dark?0xff454951:0xffe8ecf2):(dark?0xff656b76:0xffc5cdd8));canvas.drawRect(col,row,col+cell,row+cell,paint);}paint.setColor(value);canvas.drawCircle(x,y,r,paint);canvas.restoreToCount(saved);paint.setStyle(android.graphics.Paint.Style.STROKE);paint.setStrokeWidth(dp(1));paint.setColor((ColorOsTheme.secondary(MainActivity.this)&0xffffff)|0x30000000);canvas.drawCircle(x,y,r,paint);}
  }
  private void refreshColorSwatches(){for(Map.Entry<String,ColorSwatch> entry:colorSwatches.entrySet())entry.getValue().setColor(handleColor(entry.getKey()));}
- private void dismissColorPalette(){if(colorPalette!=null){replica.ColorPaletteSheet previous=colorPalette;colorPalette=null;previous.dismissImmediately();}}
+ private void dismissColorPalette(){
+  paletteGeneration++;draftColorHandle=null;
+  if(colorPalette!=null){replica.ColorPaletteSheet previous=colorPalette;colorPalette=null;previous.dismissImmediately();}
+ }
  private void showColorPalette(String id,boolean both){
-  dismissColorPalette();colorHandle=id;colorBoth=both;
+  dismissColorPalette();colorHandle=id;colorBoth=both;int ticket=paletteGeneration;
   replica.ColorPaletteSheet sheet=new replica.ColorPaletteSheet(this,handleColor(id),AppPrefs.handleOpacity(prefs),new replica.ColorPaletteSheet.Listener(){
-   public void onPreview(int argb,int opacity){ColorSwatch swatch=colorSwatches.get(id);if(swatch!=null)swatch.setColor(argb);}
-   public void onConfirm(int argb,int opacity){if(isFinishing()||isDestroyed())return;android.content.SharedPreferences.Editor edit=prefs.edit().putInt(id+"_color",argb).putInt("handle_opacity",Math.max(0,Math.min(100,opacity)));if(both)edit.putInt(HandleSettings.peer(id)+"_color",argb);edit.apply();refreshColorSwatches();reload();}
-   public void onCancel(){refreshColorSwatches();}
-  });sheet.setOnDismissListener(()->{if(colorPalette==sheet)colorPalette=null;});colorPalette=sheet;sheet.show();
+   public void onPreview(int argb,int opacity){
+    if(ticket!=paletteGeneration)return;
+    ColorSwatch swatch=colorSwatches.get(id);if(swatch!=null)swatch.setColor(argb);
+    draftColorHandle=id;draftColorBoth=both;
+    draftColor=(Math.round((argb>>>24)*opacity/100f)<<24)|(argb&0xffffff);
+    refreshGeometryPreview();
+   }
+   public void onConfirm(int argb,int opacity){if(ticket!=paletteGeneration)return;draftColorHandle=null;if(isFinishing()||isDestroyed())return;android.content.SharedPreferences.Editor edit=prefs.edit().putInt(id+"_color",argb).putInt("handle_opacity",Math.max(0,Math.min(100,opacity)));if(both)edit.putInt(HandleSettings.peer(id)+"_color",argb);edit.apply();refreshColorSwatches();reload();}
+   public void onCancel(){if(ticket!=paletteGeneration)return;draftColorHandle=null;refreshColorSwatches();refreshGeometryPreview();}
+  });sheet.setOnDismissListener(()->{if(colorPalette==sheet){draftColorHandle=null;colorPalette=null;refreshGeometryPreview();}});colorPalette=sheet;sheet.show();
  }
  private String actionTitle(String id){return ActionExecutor.title(this,id)+(!actionCapabilities.supported(id)?"（暂未支持）":"");}
  private static boolean isHandlePage(String value){return value!=null&&Arrays.asList("left","right","extra_left","extra_right","extra2_left","extra2_right").contains(value);}
@@ -701,11 +971,20 @@ public class MainActivity extends Activity {
  }
  private void selectDirectoryAction(ActionChooser state,String target){
   if(!inDirectory(state))return;
-  if(!canAssignSystemAction(target))return;
-  ActionTarget.select(prefs,state.key,target);reload();onBackPressed();
+  if(!canAssignSystemAction(target)||!canSaveGesture(state.key,target))return;
+  boolean changed=!target.equals(prefs.getString(state.key,null));
+  ActionTarget.select(prefs,state.key,target);
+  if(changed)ColorOsTheme.selectionFeedback(scaffold.root);
+  reload();onBackPressed();
+ }
+ private boolean canSaveGesture(String key,String target){
+  Map<String,Object> changed=new HashMap<>(prefs.getAll());
+  changed.put(key,target);
+  try{GestureSnapshot.validate(changed);return true;}
+  catch(JSONException tooLarge){toast(tooLarge.getMessage());return false;}
  }
  private void actionSection(LinearLayout list,String title){
-  TextView label=text(title,13,ColorOsTheme.secondary(this));label.setTypeface(ColorOsTheme.typeface(this,500));
+  TextView label=text(title,12,ColorOsTheme.secondary(this));label.setTypeface(ColorOsTheme.typeface(this,500));
   label.setPadding(dp(12),dp(8),dp(12),dp(3));label.setAccessibilityHeading(true);list.addView(label);
  }
  private final class ActionChoice {
@@ -718,11 +997,11 @@ public class MainActivity extends Activity {
   }
   void update(boolean selected,String detail){
    radio.setChecked(selected);boolean hasDetail=detail!=null&&!detail.isEmpty();summary.setText(hasDetail?detail:"");summary.setVisibility(hasDetail?View.VISIBLE:View.GONE);
-   row.setMinimumHeight(dp(hasDetail?68:56));choice.setContentDescription(name+(hasDetail?"，"+detail:""));choice.setStateDescription(selected?"已选择":null);
+   row.setMinimumHeight(ColorOsTheme.preferenceHeight(row.getContext())+(hasDetail?dp(10):0));choice.setContentDescription(name+(hasDetail?"，"+detail:""));choice.setStateDescription(selected?"已选择":null);
   }
  }
  private ActionChoice actionChoiceRow(LinearLayout list,String name,Runnable select,Runnable configure){
-  LinearLayout r=new LinearLayout(this);r.setBaselineAligned(false);r.setGravity(Gravity.CENTER_VERTICAL);r.setPadding(dp(8),dp(2),dp(8),dp(2));r.setMinimumHeight(dp(56));
+  LinearLayout r=new LinearLayout(this);r.setBaselineAligned(false);r.setGravity(Gravity.CENTER_VERTICAL);r.setPadding(dp(8),0,dp(8),0);r.setMinimumHeight(dp(48));
   ColorRadioButton radio=new ColorRadioButton(this);radio.setClickable(false);radio.setFocusable(false);radio.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
   LinearLayout choice=new LinearLayout(this){
    @Override public CharSequence getAccessibilityClassName(){return RadioButton.class.getName();}
@@ -733,7 +1012,7 @@ public class MainActivity extends Activity {
   choice.addView(radio,new LinearLayout.LayoutParams(dp(40),dp(48)));
   LinearLayout labels=new LinearLayout(this);labels.setOrientation(LinearLayout.VERTICAL);labels.setPadding(0,dp(6),dp(8),dp(6));
   TextView title=text(name,16,ColorOsTheme.text(this));title.setTypeface(ColorOsTheme.typeface(this,500));title.setLineSpacing(0,1.08f);title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);labels.addView(title);
-  TextView detail=text("",13,ColorOsTheme.secondary(this));detail.setMaxLines(1);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);detail.setPadding(0,dp(2),0,0);detail.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);detail.setVisibility(View.GONE);labels.addView(detail);
+  TextView detail=text("",12,ColorOsTheme.secondary(this));detail.setMaxLines(1);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);detail.setPadding(0,dp(2),0,0);detail.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);detail.setVisibility(View.GONE);labels.addView(detail);
   choice.addView(labels,new LinearLayout.LayoutParams(0,-2,1));choice.setOnClickListener(v->select.run());r.addView(choice,new LinearLayout.LayoutParams(0,-2,1));
   if(configure!=null){
    ImageView setting=icon("status_bar_qs_footer_settings_icon_no_theme","设置"+name,true);setting.setPadding(dp(14),dp(14),dp(14),dp(14));setting.setFocusable(true);setting.setBackground(ColorDialogBuilder.touchBackground(this,Color.TRANSPARENT,24));setting.setOnClickListener(v->configure.run());r.addView(setting,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -751,6 +1030,7 @@ public class MainActivity extends Activity {
  }
  private void finishExternalAction(String key,boolean shortcut,String target,boolean select){
   if(!uiActive||!isExternalActionPage()||!Objects.equals(key,externalGestureKey))return;
+  if((select||ActionTarget.matches(prefs.getString(key,"none"),shortcut))&&!canSaveGesture(key,target))return;
   ActionTarget.configure(prefs,key,shortcut,target,select);reload();
   if(select&&!history.isEmpty()&&history.get(history.size()-1).equals("actions")){
    history.remove(history.size()-1);chooser=null;
@@ -790,6 +1070,7 @@ public class MainActivity extends Activity {
   final boolean[] cancelled={false},tracking={false};seek.setOnTouchListener((v,e)->{if(e.getActionMasked()==MotionEvent.ACTION_DOWN)cancelled[0]=false;if(e.getActionMasked()==MotionEvent.ACTION_CANCEL)cancelled[0]=true;return false;});
   boolean longer=key.equals("long_trigger_dp");
   GestureDistancePreview guide=longer||key.equals("trigger_dp")?distancePreview:null;
+  GestureTrial meter=guide!=null?trial:null;
   seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){float current=value,committed=value;
    private void save(){float adjusted=normalizeNumber(key,current);if(integer)prefs.edit().putInt(key,Math.round(adjusted)).apply();else prefs.edit().putFloat(key,adjusted).apply();committed=adjusted;
     if(adjusted!=current){seek.setProgress(Math.round((adjusted-min)/(max-min)*steps));toast("已保持有效的手势范围");}
@@ -799,12 +1080,14 @@ public class MainActivity extends Activity {
     sliderNumber(number,seek,sliderValue(key,displayed,unit,integer));
     if(!user)return;
     if(guide!=null)guide.show(b,longer,displayed);
+    if(meter!=null&&tracking[0])meter.previewThreshold(key,displayed);
     if(!tracking[0]){save();if(guide!=null)guide.finish(b,false);}
    }
    public void onStartTrackingTouch(SeekBar b){tracking[0]=true;cancelled[0]=false;if(guide!=null)guide.show(b,longer,normalizeNumber(key,current));}
    public void onStopTrackingTouch(SeekBar b){tracking[0]=false;boolean cancel=sliderCancelled(b,cancelled[0]);
     if(!cancel)save();else{seek.setProgress(Math.round((committed-min)/(max-min)*steps));sliderNumber(number,seek,sliderValue(key,committed,unit,integer));}
     if(guide!=null)guide.finish(b,cancel);
+    if(meter!=null)meter.finishThreshold();
    }
   });
  }
@@ -819,46 +1102,49 @@ public class MainActivity extends Activity {
   }return value;
  }
  private String format(float value,String unit,boolean integer){return SettingsDisplay.number(value,unit,integer);}
- private void advanced(){LinearLayout g=card();link(g,"按应用设置","单独覆盖应用中的手势动作",()->page("overrides"));link(g,"应用例外","在选定应用中停用手势",()->page("exceptions"));g=group("隐藏触钮");toggle(g,"横屏模式","","hide_landscape",false);toggle(g,"快捷面板","通知面板展开时隐藏","hide_notifications",false);toggle(g,"主屏幕","","hide_home",false);toggle(g,"键盘显示时隐藏","","hide_keyboard",prefs.getBoolean("hide_when_keyboard",false));}
+ private void advanced(){
+  LinearLayout g=card();
+  link(g,"按应用设置","单独覆盖应用中的手势动作",()->page("overrides"));
+  link(g,"应用例外","在选定应用中停用手势",()->page("exceptions"));
+  g=group("隐藏触钮");
+  storeToggle(g,"横屏模式","",HandleSettings.hideInLandscape(prefs),hide->{
+   HandleSettings.hideInLandscape(prefs,hide);reload();
+  });
+  toggle(g,"快捷面板","通知面板展开时隐藏","hide_notifications",false);
+  toggle(g,"主屏幕","","hide_home",false);
+  toggle(g,"键盘显示时隐藏","","hide_keyboard",prefs.getBoolean("hide_when_keyboard",false));
+ }
  private void gestureSettings(){
   distancePreview=new GestureDistancePreview(scaffold.root,prefs);
   trialLink(null);
-  LinearLayout g=group("短距离滑动");toggle(g,"快捷操作","开始操作后再从屏幕上松开手指","quick_action_short",false);link(g,"手势角度",null,()->page("angle"));slider(g,"滑动距离","trigger_dp",15,100,39.43f,false,"dp",null,"短","长");
-  if(HandleSettings.hasLongGestures(prefs)){g=group("长距离滑动");toggle(g,"快捷操作",null,"quick_action_long",true);slider(g,"滑动距离","long_trigger_dp",40,180,87.43f,false,"dp",null,"短","长");valueSlider(g,"长距离滑动持续时间",prefs.getBoolean("long_immediate",false)?0:prefs.getInt("long_delay_ms",300),0,1000,"ms","短","长",v->prefs.edit().putInt("long_delay_ms",Math.round(v)).putBoolean("long_immediate",false).apply());}
-  vibrationSettings(group("振动"));
+  LinearLayout g=group("短距离滑动");
+  if(trial==null){
+   toggle(g,"快捷操作","达到短滑距离就执行，不再等待长滑。","quick_action_short",false);
+   link(g,"手势角度",null,()->page("angle"));
+  }
+  slider(g,"滑动距离","trigger_dp",15,100,39.43f,false,"dp",null,"短","长");
+  if(HandleSettings.hasLongGestures(prefs)){g=group("长距离滑动");if(trial==null)toggle(g,"快捷操作","达到长滑距离和持续时间就执行，无需松手。","quick_action_long",true);slider(g,"滑动距离","long_trigger_dp",40,180,87.43f,false,"dp",null,"短","长");valueSlider(g,"长距离滑动持续时间",prefs.getBoolean("long_immediate",false)?0:prefs.getInt("long_delay_ms",300),0,1000,"ms","短","长",v->prefs.edit().putInt("long_delay_ms",Math.round(v)).putBoolean("long_immediate",false).apply());}
+  if(trial==null)vibrationSettings(group("振动"));
+  else if(prefs.getBoolean("quick_action_short",false))note("短滑快捷操作已开启。达到短滑条件时会立即判定。");
  }
  private android.content.SharedPreferences.Editor hapticEdit(){
   android.content.SharedPreferences.Editor edit=prefs.edit();if(GestureHaptics.legacyMuted(prefs.getAll()))edit.putBoolean("custom_vibration",true).putInt("vibration_duration_ms",0);return edit.putBoolean("vibration",true);
  }
  private void vibrationSettings(LinearLayout group){
-  LinearLayout quickRow=row(group,"快速振动","识别到手势时立即振动，而不是等到手指从屏幕上松开。");ColorSwitch quick=new ColorSwitch(this);quick.setChecked(GestureHaptics.quick(prefs.getAll()));quick.setContentDescription("快速振动");quickRow.addView(quick);
+  LinearLayout quickRow=row(group,"快速振动","识别到手势时振动。关闭后，执行操作时振动。");ColorSwitch quick=new ColorSwitch(this);quick.setChecked(GestureHaptics.quick(prefs.getAll()));quick.setContentDescription("快速振动");quickRow.addView(quick);
   LinearLayout customRow=row(group,"自定义振动强度","为"+appName()+" 设置自定义振动强度等级。");ColorSwitch custom=new ColorSwitch(this);custom.setChecked(GestureHaptics.custom(prefs.getAll()));custom.setContentDescription("自定义振动强度");customRow.addView(custom);
   divider(group);View line=group.getChildAt(group.getChildCount()-1);LinearLayout strength=new LinearLayout(this);strength.setOrientation(LinearLayout.VERTICAL);group.addView(strength);final boolean[] syncing={false};
   Runnable bindStrength=()->{strength.removeAllViews();boolean on=GestureHaptics.custom(prefs.getAll());syncing[0]=true;custom.setChecked(on);syncing[0]=false;if(on)editableSlider(strength,"振动级别",null,"振动级别",GestureHaptics.level(prefs.getAll()),0,30,30,"低","高",v->SettingsDisplay.vibrationLevelPercent(v)+"%",v->hapticEdit().putInt("vibration_duration_ms",Math.round(v)).apply());line.setVisibility(on?View.VISIBLE:View.GONE);strength.setVisibility(on?View.VISIBLE:View.GONE);};bindStrength.run();
-  quick.setOnCheckedChangeListener((v,on)->{hapticEdit().putBoolean("quick_vibration",on).apply();beginListChange(content);bindStrength.run();reload();});quickRow.setOnClickListener(v->quick.setChecked(!quick.isChecked()));
-  custom.setOnCheckedChangeListener((v,on)->{if(syncing[0])return;hapticEdit().putBoolean("custom_vibration",on).apply();beginListChange(content);bindStrength.run();reload();});customRow.setOnClickListener(v->custom.setChecked(!custom.isChecked()));
- }
- private void segments(LinearLayout parent,String first,String second,boolean secondSelected,java.util.function.Consumer<Boolean> change){
-  RadioGroup strip=new RadioGroup(this);strip.setOrientation(LinearLayout.HORIZONTAL);
-  strip.setPadding(dp(3),dp(3),dp(3),dp(3));strip.setBackground(replica.PanelStyle.shape(this,ColorOsTheme.fill(this),20));
-  for(String label:new String[]{first,second}){
-   RadioButton option=new RadioButton(this);option.setId(View.generateViewId());option.setButtonDrawable(null);
-   option.setText(label);option.setTextSize(14);option.setGravity(Gravity.CENTER);option.setMinHeight(dp(44));option.setTypeface(ColorOsTheme.typeface(this,500));
-   strip.addView(option,new RadioGroup.LayoutParams(0,-2,1));
-  }
-  Runnable style=()->{for(int i=0;i<2;i++){RadioButton b=(RadioButton)strip.getChildAt(i);
-   b.setTextColor(b.isChecked()?ColorOsTheme.accent(this):fg);
-   b.setBackground(ColorDialogBuilder.touchBackground(this,b.isChecked()?card:Color.TRANSPARENT,18));
-  }};
-  strip.check(strip.getChildAt(secondSelected?1:0).getId());style.run();
-  strip.setOnCheckedChangeListener((g,id)->{style.run();change.accept(id==strip.getChildAt(1).getId());});
-  parent.addView(strip,new LinearLayout.LayoutParams(-1,-2));
+  quick.setOnCheckedChangeListener((v,on)->{hapticEdit().putBoolean("quick_vibration",on).apply();beginListChange(content);bindStrength.run();reload();});quickRow.setOnClickListener(v->quick.commitSelection(!quick.isChecked()));
+  custom.setOnCheckedChangeListener((v,on)->{if(syncing[0])return;hapticEdit().putBoolean("custom_vibration",on).apply();beginListChange(content);bindStrength.run();reload();});customRow.setOnClickListener(v->custom.commitSelection(!custom.isChecked()));
  }
  private void angleSettings(){
   trialLink(null);
   ArrayList<AngleEditorView> editors=new ArrayList<>();
-  segments(card(),"从左侧查看","从右侧查看",angleMirrored,right->{
-   angleMirrored=right;for(AngleEditorView editor:editors)editor.setMirrored(right);
+  segments("从左侧查看","从右侧查看",angleMirrored,right->{
+   angleMirrored=right;
+   if(trial!=null)setResult(RESULT_FIRST_USER,new Intent().putExtra("mirrored",right));
+   for(AngleEditorView editor:editors)editor.setMirrored(right);
   });
   for(boolean longer:new boolean[]{false,true}){
    LinearLayout box=group(longer?"长距离滑动":"短距离滑动");float[] values=new float[4];
@@ -893,7 +1179,7 @@ public class MainActivity extends Activity {
   dialog.show();
  }
  private interface BooleanEdit{void save(boolean value);}
- private void storeToggle(LinearLayout box,String title,String detail,boolean checked,BooleanEdit edit){LinearLayout r=row(box,title,detail);ColorSwitch sw=new ColorSwitch(this);sw.setChecked(checked);sw.setContentDescription(title);r.addView(sw);sw.setOnCheckedChangeListener((v,on)->{edit.save(on);renderedPageData=pageData();});r.setOnClickListener(v->sw.setChecked(!sw.isChecked()));}
+ private void storeToggle(LinearLayout box,String title,String detail,boolean checked,BooleanEdit edit){LinearLayout r=row(box,title,detail);ColorSwitch sw=new ColorSwitch(this);sw.setChecked(checked);sw.setContentDescription(title);r.addView(sw);sw.setOnCheckedChangeListener((v,on)->{edit.save(on);renderedPageData=pageData();});r.setOnClickListener(v->sw.commitSelection(!sw.isChecked()));}
  private void launcherSettings(){
   android.content.SharedPreferences store=getSharedPreferences("edgeflow_launcher",0);LinearLayout g=card();storeToggle(g,"显示最近应用页面",null,LauncherLayout.load(store).recent,on->{LauncherLayout current=LauncherLayout.load(store);current.recent=on;current.save(store);});
   int columns=store.getInt("columns",4);link(g,"列数",columns+" 列",()->chooseCount(true));g=card();link(g,"编辑快速启动","添加应用、快捷方式和文件夹",this::editLauncher);
@@ -996,50 +1282,107 @@ public class MainActivity extends Activity {
     });
  }
  private void appGestures(){
-  note(overridePackage);trialLink(overridePackage);
-  if(prefs.getStringSet("disabled_apps",Collections.emptySet()).contains(overridePackage))note("此应用已加入应用例外，实际手势停用。");
+  Map<String,?> config=prefs.getAll();int overrides=0;
+  for(String key:config.keySet())if(overridePackage.equals(GestureMapping.packageOf(key)))overrides++;
+  boolean excluded=AppPrefs.excludedApps(prefs).contains(overridePackage);
+  String summary=overrides==0?"全部继承全局设置":"已单独设置 "+overrides+" 项，其余继承全局";
+  if(excluded)summary="已加入应用例外，实际手势已停用";
+  else if(!prefs.getBoolean("enabled",true))summary="手势总开关已关闭";
+  link(card(),"手势试划",summary,()->startTrial(overridePackage));
+  int count=HandleSettings.pairCount(prefs)*2;
   for(int i=0;i<GestureHandleConfig.IDS.length;i++){
    String handle=GestureHandleConfig.IDS[i];LinearLayout box=null;
-   boolean present=i<HandleSettings.pairCount(prefs)*2;
-   for(boolean longer:new boolean[]{false,true})for(String dir:new String[]{"straight","up","down"}){
-    String slot=GestureHandleConfig.actionKey(handle,dir,longer),key=GestureMapping.scoped(overridePackage,slot);
-    if(!present&&!prefs.contains(key))continue;
-    if(box==null)box=group(handleTitle(handle)+(present?"":" · 未添加"));
-    String label=(longer?"长滑":"短滑")+" · "+(dir.equals("up")?"上斜":dir.equals("down")?"下斜":"直滑");
-    String value=GestureMapping.resolve(prefs,overridePackage,handle,dir,longer);
-    link(box,label,(prefs.contains(key)?"覆盖 · ":"继承 · ")+actionTitle(value),()->chooseAction(key));
+   boolean present=i<count,enabled=GestureHandleConfig.flag(config,handle+"_enabled",!GestureHandleConfig.isExtra(handle));
+   for(boolean longer:new boolean[]{false,true})for(int index=0;index<DIRECTIONS.length;index++){
+    String dir=DIRECTIONS[index],slot=GestureHandleConfig.actionKey(handle,dir,longer);
+    String key=GestureMapping.scoped(overridePackage,slot);boolean custom=config.containsKey(key);
+    if(!present&&!custom)continue;
+    if(box==null)box=group(handleTitle(handle)+(!present?" · 未添加":!enabled?" · 已关闭":""));
+    String label=(longer?"长滑":"短滑")+" · "+(index==0?"直滑":index==1?"上斜":"下斜");
+    String value=GestureHandleConfig.resolveAction(config,overridePackage,handle,dir,longer);
+    String source=custom?"单独设置":"继承全局";
+    if(longer&&!GestureHandleConfig.flag(config,handle+"_long_enabled",true))source+=" · 长滑已关闭";
+    LinearLayout row=link(box,label,source+" · "+("none".equals(value)?"不执行操作":actionTitle(value)),()->chooseAction(key));
+    directionIcon(row,handle,index,longer,custom);
    }
   }
+  note(overridePackage);
  }
  private static final int OPEN_TRIAL=43;
- private void startTrial(String pkg){startActivityForResult(new Intent(this,GestureTrialActivity.class).putExtra("application",pkg),OPEN_TRIAL);}
- private void trialLink(String pkg){link(card(),"手势试划","查看识别结果",()->startTrial(pkg));}
+ private void startTrial(String pkg){
+  startActivityForResult(new Intent(this,GestureTrialActivity.class).putExtra("application",pkg)
+    .putExtra("editor",screen).putExtra("mirrored",angleMirrored),OPEN_TRIAL);
+ }
+ private void trialLink(String pkg){
+  if(!screen.equals("trial"))link(card(),"手势试划",pkg==null?"边试边调，不会执行操作":"预览此应用的手势操作",()->startTrial(pkg));
+ }
  private void trialPage(){
-  boolean service=RuntimeBackend.status().active();trialWasRunning=service;
-  if(!service)link(card(),"权限与运行","试划使用实际边缘触钮",()->{setResult(RESULT_OK);finish();});
-  else if(!prefs.getBoolean("enabled",true))note("手势总开关已关闭。");
-  else if(getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE&&HandleSettings.hideInLandscape(prefs))note("横屏触钮已隐藏。可在「高级设置 → 隐藏触钮」中关闭「横屏模式」。");
-  else note("屏幕边缘的色条是触摸范围。从色条内起手，向内滑动查看判定结果。");
-  LinearLayout box=group(trialPackage==null?"全局配置":packageTitle(trialPackage));box.setPadding(dp(18),dp(18),dp(18),dp(18));
-  TextView result=text("等待手势",18,fg),details=text("",14,secondary);
-  result.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);details.setPadding(0,dp(10),0,0);box.addView(result);box.addView(details);
-  TextView data=text("判定数据",14,ColorOsTheme.accent(this));data.setFocusable(true);data.setPadding(dp(8),0,dp(8),0);
-  data.setBackground(ColorDialogBuilder.touchBackground(this,Color.TRANSPARENT,16));box.addView(data,new LinearLayout.LayoutParams(-2,dp(44)));
-  trial=new GestureTrial(this,trialPackage,result,details,data);if(uiActive)trial.activate();
+  RuntimeBackend.Status backend=RuntimeBackend.status();
+  android.content.res.Configuration config=getResources().getConfiguration();
+  boolean wide=trialPackage==null&&config.screenWidthDp>=640&&config.screenWidthDp>config.screenHeightDp;
+  boolean pinned=config.screenHeightDp>=660&&config.screenWidthDp>=338&&config.fontScale<=1.3f;
+  LinearLayout box=new LinearLayout(this){@Override public boolean onTouchEvent(MotionEvent e){return true;}};
+  box.setOrientation(LinearLayout.VERTICAL);
+  box.setPadding(dp(16),dp(14),dp(16),dp(2));box.setBackground(replica.PanelStyle.shape(this,card,20));
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+  if(wide)scaffold.setSidePanel(box);
+  else if(pinned){
+   int inset=content.getPaddingLeft();lp.setMargins(inset,dp(8),inset,dp(2));scaffold.setPinnedHeader(box,lp);
+  }else{lp.bottomMargin=dp(12);content.addView(box,lp);}
+  TextView result=text("",16,fg),summary=text("",12,secondary),details=text("",12,secondary);
+  result.setTypeface(ColorOsTheme.typeface(this,500));result.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+  summary.setPadding(0,dp(4),0,0);summary.setLineSpacing(0,1.15f);
+  details.setPadding(0,dp(10),0,0);details.setLineSpacing(0,1.25f);
+  TrialMeter meter=new TrialMeter(this);
+  box.addView(result);box.addView(summary);box.addView(meter);box.addView(details);
+  LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);actions.setBaselineAligned(false);
+  TextView sync=text(trialPackage==null?"全局配置":packageTitle(trialPackage),12,secondary);
+  TextView data=text("判定数据",14,ColorOsTheme.accent(this));data.setFocusable(true);data.setPadding(dp(8),dp(4),dp(8),dp(4));
+  data.setMinimumHeight(dp(44));data.setBackground(ColorDialogBuilder.touchBackground(this,Color.TRANSPARENT,16));
+  actions.addView(sync,new LinearLayout.LayoutParams(0,-2,1));actions.addView(data);box.addView(actions);
+  trial=new GestureTrial(this,trialPackage,result,summary,meter,details,data,sync);if(uiActive)trial.activate();
+  if(!prefs.getBoolean("enabled",true))note("手势总开关已关闭。请先在首页开启边缘手势。");
+  else{
+   LinearLayout service=card();trialRuntime=service;
+   link(service,"权限与运行","试划使用实际边缘触钮",()->{setResult(RESULT_OK);finish();});
+   service.setVisibility(backend.active()&&backend.ready()?View.GONE:View.VISIBLE);
+   if(config.orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE&&HandleSettings.hideInLandscape(prefs))
+    note("横屏触钮已隐藏。可在「高级设置 → 隐藏触钮」中关闭「横屏模式」。");
+  }
+  if(trialPackage!=null){
+   note(AppPrefs.excludedApps(prefs).contains(trialPackage)?"此应用已加入应用例外。试划只预览配置，实际手势已停用。":"未单独设置的方向会继承全局操作。");
+   return;
+  }
+  if("angle".equals(trialEditor))angleSettings();
+  else if(trialEditor!=null&&trialEditor.startsWith("range_")&&isHandlePage(trialEditor.substring(6)))rangeEditor(trialEditor.substring(6));
+  else gestureSettings();
  }
  private void excludedApps(){
+  Set<String> excluded=AppPrefs.excludedApps(prefs);
   appDirectory=new replica.ColorAppPickerPage(this,io,scaffold,replica.ColorAppPickerPage.Mode.MULTIPLE,
    Collections.emptySet(),searches.getOrDefault(screen,""),appPositions.getOrDefault(screen,0),
-   item->prefs.getStringSet("disabled_apps",Collections.emptySet()).contains(item.component().getPackageName()),item->{
-    String pkg=item.component().getPackageName();HashSet<String> set=new HashSet<>(prefs.getStringSet("disabled_apps",Collections.emptySet()));
-    if(!set.remove(pkg))set.add(pkg);
-    prefs.edit().putStringSet("disabled_apps",set).apply();reload();
+   item->excluded.contains(item.component().getPackageName()),item->{
+    String pkg=item.component().getPackageName();
+    boolean added=excluded.add(pkg);
+    if(!added)excluded.remove(pkg);
+    try{AppPrefs.saveExcludedApps(prefs,excluded);reload();}
+    catch(JSONException tooLarge){
+     if(added)excluded.remove(pkg);else excluded.add(pkg);
+     toast(tooLarge.getMessage());
+    }
    });
  }
  private void openDocument(boolean export){Intent in=new Intent(export?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE);if(export)in.putExtra(Intent.EXTRA_TITLE,"color-hand-operation-settings.json");startActivityForResult(in,export?41:42);}
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);
-  if(request==OPEN_TRIAL){if(result==RESULT_OK)page("permissions");return;}
+  if(request==OPEN_TRIAL){
+   if(result==RESULT_OK)page("permissions");
+   else if(result==RESULT_FIRST_USER){
+    if(data!=null&&screen.equals("angle"))angleMirrored=data.getBooleanExtra("mirrored",angleMirrored);
+    if(screen.equals("angle")||screen.equals("gestures")||rangeHandle()!=null)render();
+   }
+   return;
+  }
   if(result!=RESULT_OK||data==null||(request!=41&&request!=42)||data.getData()==null)return;
   Uri uri=data.getData();
   io.execute(()->{
@@ -1053,12 +1396,20 @@ public class MainActivity extends Activity {
      archiveResult("配置已导出");
     }else{
      ConfigArchive.Import plan;
-     try(InputStream in=getContentResolver().openInputStream(uri)){plan=ConfigArchive.prepareImport(new JSONObject(readLimited(in)));}
+     try(InputStream in=getContentResolver().openInputStream(uri)){plan=ConfigArchive.prepareImport(this,new JSONObject(readLimited(in)));}
      runOnUiThread(()->{
       if(isFinishing()||isDestroyed()||!screen.equals("backup"))return;
       new ColorDialogBuilder(this).setTitle("导入配置？").setMessage(plan.description()).setNegativeButton("取消",null)
        .setPositiveButton("导入",(d,n)->io.execute(()->{
-        try{ConfigArchive.apply(this,plan);runOnUiThread(this::reload);archiveResult("配置已导入");}
+        try{
+         String revision=ConfigArchive.apply(this,plan);
+         runOnUiThread(()->{
+          if(isFinishing()||isDestroyed())return;
+          archiveResult("配置已保存，等待手势同步");
+          importedRevision=revision;
+          reload();
+         });
+        }
         catch(Exception failure){archiveResult("导入失败："+failure.getMessage());}
        })).show();
      });
@@ -1067,7 +1418,7 @@ public class MainActivity extends Activity {
   });
  }
  private void archiveResult(String message){
-  runOnUiThread(()->{if(isFinishing()||isDestroyed())return;archiveStatus=message;if(screen.equals("backup"))render();});
+  runOnUiThread(()->{if(isFinishing()||isDestroyed())return;importedRevision=null;archiveStatus=message;if(screen.equals("backup"))render();});
  }
  private static String readLimited(InputStream in)throws IOException{if(in==null)throw new IOException("无法打开文件");ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int n;while((n=in.read(buffer))!=-1){if(out.size()+n>1024*1024)throw new IOException("文件过大");out.write(buffer,0,n);}return out.toString("UTF-8");}
  private void migrateWidgetsIfPresent(){final File input=new File(getFilesDir(),"migration-widgets.json");synchronized(MainActivity.class){if(migrationRunning||!input.isFile())return;migrationRunning=true;}

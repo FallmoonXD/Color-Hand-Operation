@@ -16,7 +16,7 @@ $bypass = Join-Path $projectRoot 'app/libs/hiddenapibypass.jar'
 $resources = Join-Path $projectRoot 'app/build/intermediates/compile_and_runtime_r_class_jar/debug/processDebugResources/R.jar'
 if (-not (Test-Path -LiteralPath $resources)) { throw 'Run gradlew.bat :app:processDebugResources first to generate the resource constants' }
 $sources = Get-ChildItem (Join-Path $projectRoot 'app/src/main/java') -Recurse -Filter '*.java' | ForEach-Object FullName
-& javac -encoding UTF-8 -source 17 -target 17 -cp "$AndroidJar;$bypass;$resources" -d $productionClasses @sources
+& javac -encoding UTF-8 -source 17 -target 17 -sourcepath (Join-Path $projectRoot 'lsp/src/main/java') -cp "$AndroidJar;$bypass;$resources" -d $productionClasses @sources
 if ($LASTEXITCODE -ne 0) { throw 'Production compilation failed; no stale classes will be executed' }
 $harness = Get-ChildItem $PSScriptRoot -Recurse -Filter '*.java' | ForEach-Object FullName
 & javac -encoding UTF-8 -cp "$jsonJar;$productionClasses;$AndroidJar" -d $harnessClasses @harness

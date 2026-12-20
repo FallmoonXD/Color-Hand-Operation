@@ -47,17 +47,26 @@ public final class ConfigArchive {
    if(version==1&&(launcher!=null||shortcuts!=null))throw new JSONException("旧版配置不能包含新版面板字段");
    return new Import(version,preferences,tools,launcher,shortcuts);
  }
+ static Import prepareImport(Context c,JSONObject o)throws Exception{
+  Import plan=prepareImport(o);
+  // Old archives can be partial. Check the merged and migrated values before confirmation.
+  AppPrefs.prepare(c,AppPrefs.export(c),plan.preferences,plan.version>=2);
+  return plan;
+ }
  /** Validate all sections before mutation, with synchronous rollback of every touched store. */
  public static void restore(Context c,JSONObject o)throws Exception{apply(c,prepareImport(o));}
- static void apply(Context c,Import plan)throws Exception{
+ static String apply(Context c,Import plan)throws Exception{
   synchronized(AppPrefs.class){
+   JSONObject prepared=AppPrefs.prepare(c,AppPrefs.export(c),AppPrefs.validate(plan.preferences),plan.version>=2);
    LinkedHashMap<String,Map<String,?>> old=new LinkedHashMap<>();
    for(String name:NAMES)old.put(name,new HashMap<>(c.getSharedPreferences(name,0).getAll()));
    ArrayList<replica.ToolsConfig.Item> oldTools=replica.ToolsConfig.load(c);
    try{
-    AppPrefs.importConfiguration(c,plan.preferences,plan.tools,plan.version>=2);
+    replica.ToolsConfig.save(c,plan.tools);
     if(plan.launcher!=null)write(c.getSharedPreferences(NAMES[1],0),map(plan.launcher));
     if(plan.shortcuts!=null)write(c.getSharedPreferences(NAMES[2],0),map(plan.shortcuts));
+    AppPrefs.writePrepared(c,prepared);
+    return dev.edgeflow.lsp.PersistentState.checkedRevision(GestureSnapshot.current(c,AppPrefs.get(c).getAll()));
    }catch(Exception failure){
     for(Map.Entry<String,Map<String,?>> e:old.entrySet())try{write(c.getSharedPreferences(e.getKey(),0),e.getValue());}catch(Exception ex){failure.addSuppressed(ex);}
     try{replica.ToolsConfig.save(c,oldTools);}catch(Exception ex){failure.addSuppressed(ex);}throw failure;

@@ -31,11 +31,11 @@ def run():
     handle = next(h for h in ('right', 'left') if before['edgeflow'].get(h + '_enabled', True))
     d.open_action_chooser(handle)
     set_query('搜索操作', '小组件面板')
-    gear = d.wait_node('设置插件')
+    gear = d.wait_node('设置小组件面板')
     d.tap(gear)
     d.wait_node('循环翻页')
     back()
-    assert d.wait_node('设置插件').get('node-hash') == gear.get('node-hash')
+    assert d.wait_node('设置小组件面板').get('node-hash') == gear.get('node-hash')
     search = d.wait_node('搜索操作')
     assert search.get('text') == '小组件面板', 'Returning from the gear lost the filter'
     back()

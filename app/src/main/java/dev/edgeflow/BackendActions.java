@@ -10,6 +10,8 @@ public final class BackendActions {
     public static final String ONE_HANDED="one_hand", ONE_HANDED_AVAILABLE="one_handed_available";
     public static final String IME_PICKER="keyboard", IME_PICKER_AVAILABLE="ime_picker_available";
     public static final String SYSTEM_CONTROLS_AVAILABLE="system_controls_available";
+    public static final String FIRMWARE_VERIFIED="firmware_verified";
+    public static final String VOLUME_CONTINUITY="volume_continuity";
     private static final Set<String> SYSTEM_CONTROLS=Set.of("previous_app","assistant","screen_record","rotate_right","rotate_left",
             "sound_mode","dnd","flashlight","wifi","bluetooth","mobile_data","airplane","nfc","location","rotation",
             "dark_mode","auto_brightness","color_inversion","battery_saver");

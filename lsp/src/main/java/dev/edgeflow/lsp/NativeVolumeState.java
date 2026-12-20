@@ -25,7 +25,7 @@ final class NativeVolumeState {
         module.hook(setter).intercept(chain->{Object result=chain.proceed();observe(chain.getThisObject());return result;});
         module.hook(type.getMethod("expandPanel")).intercept(chain->{Object result=chain.proceed();observe(chain.getThisObject());return result;});
         available=true;
-        if(!BackendIdentity.PKR110_BUILD.equals(android.os.Build.FINGERPRINT))return;
+        if(!BackendIdentity.verifiedFirmware(android.os.Build.FINGERPRINT))return;
         Class<?> compact=Class.forName("com.oplus.systemui.volume.view.OplusVolumeDialogView$CustomDialog",false,loader);
         Method dialog=type.getMethod("getVolumeDialog");
         module.hook(compact.getMethod("onTouchEvent",android.view.MotionEvent.class)).intercept(chain->{
@@ -52,6 +52,7 @@ final class NativeVolumeState {
         if(stamp!=contactTime||(!pending&&!keep)){close.run();return;}
         if(pending)deferredNative=close;
     }
+    static boolean supportsContinuity(){return coordinated;}
     static boolean tracksOutside(){return coordinated&&!listeners.isEmpty();}
     static void beginContact(long time,boolean volumePossible){
         if(!coordinated||listeners.isEmpty())return;

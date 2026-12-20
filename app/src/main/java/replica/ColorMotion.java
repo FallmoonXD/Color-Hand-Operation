@@ -51,6 +51,7 @@ public final class ColorMotion {
  private final ToolAnimation tool;
  private final ToolMotionPlayer toolPlayer;
  private ValueAnimator animator;private boolean closing;
+ private final MotionHandoff reveal=new MotionHandoff();
  private float fraction;
  public ColorMotion(Window w){this(w,0,0);}
  public static ColorMotion fromEdge(Window w,boolean left,float pivotY){return new ColorMotion(w,left?-1:1,pivotY);}
@@ -61,7 +62,7 @@ public final class ColorMotion {
   window=w;this.tool=tool;edge=0;edgePivotY=0;w.setWindowAnimations(0);
   boolean left=anchor[0]<PanelGeometry.screen(w.getContext()).x/2f;
   toolPlayer=new ToolMotionPlayer(w.getDecorView(),left,anchor[1],false,alpha->{
-   WindowManager.LayoutParams params=w.getAttributes();params.alpha=alpha;w.setAttributes(params);
+   WindowManager.LayoutParams params=w.getAttributes();if(params.alpha!=alpha){params.alpha=alpha;w.setAttributes(params);}
   });
   toolPlayer.prepare();
  }
@@ -81,6 +82,13 @@ public final class ColorMotion {
   if(toolPlayer!=null){
    ToolAnimation.Style style=tool.active(window.getContext(),true);
    if(!ValueAnimator.areAnimatorsEnabled()||style==ToolAnimation.Style.NONE){if(!closing)toolPlayer.shown();return;}
+   // These styles start transparent. Let the existing fallback/native crossfade
+   // run in parallel. Fully opaque entrances still wait for the first backdrop.
+   if(style==ToolAnimation.Style.VOLUME||style==ToolAnimation.Style.EXPANDED_VOLUME||
+      style==ToolAnimation.Style.CENTER||style==ToolAnimation.Style.SIDEBAR||style==ToolAnimation.Style.ANCHOR){
+    if(!closing)toolPlayer.play(style,true,null);
+    return;
+   }
    View decor=window.getDecorView();
    decor.post(()->{if(!closing)NativeMaterial.whenReady(decor,()->{if(!closing)toolPlayer.play(style,true,null);});});
    return;
@@ -94,9 +102,15 @@ public final class ColorMotion {
   animate(0,edge==0?CENTER_OUT_MS:VOLUME_OUT_MS,edge==0?EXIT:VOLUME_OUT,done);
  }
  private void animate(float end,long duration,TimeInterpolator curve,Runnable done){
-  if(animator!=null){animator.removeAllListeners();animator.cancel();}
-  animator=ValueAnimator.ofFloat(fraction,end);animator.setDuration(duration);animator.setInterpolator(curve);
-  animator.addUpdateListener(a->pose((Float)a.getAnimatedValue()));
+  boolean running=animator!=null&&animator.isRunning();
+  if(animator!=null){animator.removeAllListeners();animator.removeAllUpdateListeners();animator.cancel();}
+  float start=fraction;
+  reveal.start(start,reveal.velocity(),duration,running);
+  animator=ValueAnimator.ofFloat(0,1);animator.setDuration(duration);animator.setInterpolator(null);
+  animator.addUpdateListener(a->{
+   float t=(float)a.getAnimatedValue();
+   pose(reveal.sample(t*duration,start+(end-start)*curve.getInterpolation(t),0,Float.MAX_VALUE));
+  });
   if(done!=null)animator.addListener(new AnimatorListenerAdapter(){public void onAnimationEnd(Animator a){done.run();}});
   animator.start();
  }

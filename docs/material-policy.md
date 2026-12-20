@@ -8,6 +8,12 @@ The captured panel uses the ColorOS side volume bar's 5% white light, scaled by 
 
 `ColorOsTheme.materialBlur`, `materialStroke` and `dark` are the source of current policy. Theme already combines the user's material settings with power-saving/global window-blur restrictions. No private system setting is written by these classes.
 
+## Capture and rendering in 0.5.3
+
+The outer surface prepares a capture client only when the window is attached and blur is allowed. The renderer defers native shader compilation until that path is available. The host keeps its binder warm while the gesture service needs it and system policy permits blur. Disabling blur drops that request even when no panel is visible. The helper uses its existing idle shutdown interval.
+
+One screen-location sample per traversal feeds both the capture crop and the inverse mapping. A transform can change the mapping while the crop stays fixed. A new buffer, bounds, transform, display or rotation invalidates the affected state. A stationary redraw reuses the bitmap shader binding. The latest pending hardware frame replaces any earlier pending frame, and detach cancels the queued delivery. The existing shader assets, capture protocol, shadow space and optical parameters are unchanged.
+
 ## Runtime behavior
 
 | Change while a panel is open | Result |

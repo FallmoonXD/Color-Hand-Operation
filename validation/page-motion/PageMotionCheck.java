@@ -43,6 +43,18 @@ public final class PageMotionCheck {
   check(retained.first.children.size()==1&&retained.first.getTranslationX()==0&&retained.first.getScaleX()==1,"predictive return cancellation leaves retained content interactive and reset");
   retained.motion.show(retained.host,retained.second,1);retained.motion.cancel();retained.motion.show(retained.host,retained.first,0);
   check(retained.first.children.size()==1&&retained.first.getDescendantFocusability()==262144,"rapid interrupted navigation cannot accumulate blockers on reused pages");
+  Scenario reverse=new Scenario();reverse.motion.show(reverse.host,reverse.second,1);reverse.second.drain();
+  ValueAnimator open=ValueAnimator.last;open.frame(.24f);open.frame(.28f);
+  float x=reverse.second.getTranslationX(),under=reverse.first.getTranslationX(),alpha=reverse.first.getAlpha();
+  reverse.motion.progress(.45f,0);reverse.motion.cancelBack();
+  check(x==reverse.second.getTranslationX(),"predictive cancellation retains the running page");
+  FrameLayout rebuilt=new FrameLayout();reverse.motion.show(reverse.host,rebuilt,-1);
+  check(x==reverse.second.getTranslationX()&&under==rebuilt.getTranslationX()&&alpha==rebuilt.getAlpha(),"both poses survive a rebuilt return");
+  rebuilt.drain();ValueAnimator close=ValueAnimator.last;
+  open.frame(.85f);open.end();check(x==reverse.second.getTranslationX(),"obsolete frame and completion ignored");
+  close.frame(1f/350);check(reverse.second.getTranslationX()<x&&rebuilt.getTranslationX()<under,"first return frame keeps both velocities");
+  close.frame(.4f);check(reverse.second.getTranslationX()>x&&rebuilt.getTranslationX()>under,"native close travel resumes");
+  close.end();check(rebuilt.getAlpha()==1&&rebuilt.getTranslationX()==0&&reverse.host.children.size()==1,"interrupted close final pose");
   System.out.println("PASS "+checks+" page-motion completion assertions");
  }
 }

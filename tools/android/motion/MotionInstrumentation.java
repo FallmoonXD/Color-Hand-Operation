@@ -6,16 +6,22 @@ import android.content.Context;
 import android.os.Bundle;
 import dalvik.system.PathClassLoader;
 
-/** Run in the fixture's process so instrumentation never stops CHO's accessibility service. */
+/** Run the installed app or a local candidate inside an isolated, temporary test package. */
 public final class MotionInstrumentation extends Instrumentation {
-    @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+    private boolean matrix,local;
+    @Override public void onCreate(Bundle args){
+        super.onCreate(args);
+        matrix="true".equals(args.getString("matrix"));
+        local="true".equals(args.getString("local"));
+        start();
+    }
     @Override public void onStart(){
         Bundle result=new Bundle();
         Activity host=null;
         try{
             Context context=getTargetContext();
             String cho=context.getPackageManager().getApplicationInfo("dev.edgeflow",0).sourceDir;
-            String path=context.getApplicationInfo().sourceDir+":"+cho;
+            String path=context.getApplicationInfo().sourceDir+(local?"":":"+cho);
             ClassLoader isolated=new PathClassLoader(path,ClassLoader.getSystemClassLoader().getParent());
             Class<?> check=isolated.loadClass("replica.NativeMotionCheck");
             runOnMainSync(()->{
@@ -33,6 +39,17 @@ public final class MotionInstrumentation extends Instrumentation {
                 result.putString("upper_track",(String)track.getMethod("run",Instrumentation.class,Activity.class).invoke(null,this,host));
                 Class<?> frame=isolated.loadClass("replica.WidgetOutlineCheck");
                 result.putString("widget_outline",(String)frame.getMethod("run",Context.class).invoke(null,host));
+                if(matrix){
+                    final Activity testHost=host;
+                    runOnMainSync(()->{
+                        try{
+                            Class<?> store=isolated.loadClass("dev.edgeflow.DeviceConfigCheck");
+                            result.putString("preferences",(String)store.getMethod("run",Activity.class).invoke(null,testHost));
+                            Class<?> audit=isolated.loadClass("replica.AuditViews");
+                            result.putString("layout",(String)audit.getMethod("audit",Activity.class).invoke(null,testHost));
+                        }catch(Throwable err){result.putString("error",android.util.Log.getStackTraceString(err));}
+                    });
+                }
             }
         }catch(Throwable error){result.putString("error",android.util.Log.getStackTraceString(error));}
         finally{if(host!=null){Activity end=host;runOnMainSync(end::finish);}}

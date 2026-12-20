@@ -19,7 +19,9 @@ public final class ToolMotionPlayer {
     private float alpha;
     private boolean played;
     private ValueAnimator animator;
-    private Runnable pendingLayout;
+    private final MotionHandoff scaleX=new MotionHandoff(),scaleY=new MotionHandoff(),
+            slideX=new MotionHandoff(),slideY=new MotionHandoff(),fadeAlpha=new MotionHandoff();
+    private View.OnLayoutChangeListener pendingLayout;
 
     public ToolMotionPlayer(View target,boolean left,float anchorY,boolean miniature,Consumer<Float> opacity){
         this.target=target;this.left=left;this.anchorY=anchorY;this.miniature=miniature;this.opacity=opacity;
@@ -30,7 +32,7 @@ public final class ToolMotionPlayer {
         cancel();played=true;target.setScaleX(1);target.setScaleY(1);target.setTranslationX(0);target.setTranslationY(0);setAlpha(1);
     }
     public void cancel(){
-        if(pendingLayout!=null){target.removeCallbacks(pendingLayout);pendingLayout=null;}
+        if(pendingLayout!=null){target.removeOnLayoutChangeListener(pendingLayout);pendingLayout=null;}
         if(animator!=null){animator.removeAllListeners();animator.removeAllUpdateListeners();animator.cancel();animator=null;}
     }
     private void setAlpha(float value){alpha=Math.max(0,Math.min(1,value));opacity.accept(alpha);}
@@ -40,16 +42,19 @@ public final class ToolMotionPlayer {
         target.setPivotX(x);target.setPivotY(y);
     }
     public void play(Style style,boolean enter,Runnable done){
+        boolean interrupted=animator!=null;
         cancel();
         if(style==Style.NONE||!ValueAnimator.areAnimatorsEnabled()||(!enter&&alpha<=0)){
             if(enter)shown();else setAlpha(0);
             if(done!=null)done.run();return;
         }
         if(enter&&(target.getWidth()==0||target.getHeight()==0)){
-            pendingLayout=()->{pendingLayout=null;if(target.isAttachedToWindow())play(style,true,done);};
-            target.postOnAnimation(pendingLayout);return;
+            pendingLayout=(v,l,t,r,b,oldL,oldT,oldR,oldB)->{
+                if(r>l&&b>t&&v.isAttachedToWindow())play(style,true,done);
+            };
+            target.addOnLayoutChangeListener(pendingLayout);return;
         }
-        animator=buildPhase(style,enter);
+        animator=buildPhase(style,enter,interrupted);
         if(animator==null){
             if(enter)shown();else setAlpha(0);
             if(done!=null)done.run();return;
@@ -66,7 +71,7 @@ public final class ToolMotionPlayer {
         private PreviewPhase(Style style,boolean enter){
             entering=enter;
             if(enter)prepare();else shown();
-            frames=style==Style.NONE?null:buildPhase(style,enter);
+            frames=style==Style.NONE?null:buildPhase(style,enter,false);
             duration=frames==null?0:frames.getDuration();
             pivotX=target.getPivotX();pivotY=target.getPivotY();
         }
@@ -80,7 +85,7 @@ public final class ToolMotionPlayer {
         }
     }
     PreviewPhase previewPhase(Style style,boolean enter){return new PreviewPhase(style,enter);}
-    private ValueAnimator buildPhase(Style style,boolean enter){
+    private ValueAnimator buildPhase(Style style,boolean enter,boolean interrupted){
         int w=Math.max(1,target.getWidth()),h=Math.max(1,target.getHeight());
         int[] loc=new int[2];target.getLocationOnScreen(loc);
         float originX=loc[0]-target.getTranslationX()-(1-target.getScaleX())*target.getPivotX();
@@ -91,7 +96,11 @@ public final class ToolMotionPlayer {
         float edgeGap=miniature?w*.14f:left?originX:PanelGeometry.screen(target.getContext()).x-originX-w;
         boolean edge=style==Style.VOLUME||style==Style.EXPANDED_VOLUME||style==Style.SIDEBAR||style==Style.ANCHOR||style==Style.SLIDE;
         float pivotY=edge&&Float.isFinite(anchorY)?Math.max(0,Math.min(h,anchorY-originY)):h*.5f;
-        pivot(edge?(left?0:w):w*.5f,pivotY);
+        float pivotX=edge?(left?0:w):w*.5f;
+        // Rebase both displacement and speed when changing between center and edge pivots.
+        float speedX=slideX.velocity()-scaleX.velocity()*(target.getPivotX()-pivotX);
+        float speedY=slideY.velocity()-scaleY.velocity()*(target.getPivotY()-pivotY);
+        pivot(pivotX,pivotY);
         float sx=1,sy=1,dx=0,dy=0,hiddenAlpha=0;
         long duration;TimeInterpolator curve;
         switch(style){
@@ -142,6 +151,11 @@ public final class ToolMotionPlayer {
         }else{width=height=travel=fade=null;}
         if(duration==0)return null;
         final float length=duration;
+        scaleX.start(startX,scaleX.velocity(),length,interrupted);
+        scaleY.start(startY,scaleY.velocity(),length,interrupted);
+        slideX.start(startDx,speedX,length,interrupted);
+        slideY.start(startDy,speedY,length,interrupted);
+        fadeAlpha.start(startAlpha,fadeAlpha.velocity(),length,interrupted);
         ValueAnimator frames=ValueAnimator.ofFloat(0,length);frames.setDuration(duration);frames.setInterpolator(new LinearInterpolator());
         frames.addUpdateListener(a->{
             float t=(float)a.getAnimatedValue(),f=curve==null?t/length:curve.getInterpolation(t/length);
@@ -152,7 +166,11 @@ public final class ToolMotionPlayer {
                 float widthProgress=endX==startX?f:(x-startX)/(endX-startX);
                 opacityValue=lerp(startAlpha,endAlpha,Math.max(0,Math.min(1,widthProgress)));
             }else if(style==Style.ANCHOR){x=width.valueAt(t);y=height.valueAt(t);opacityValue=fade.valueAt(t);}
-            target.setScaleX(Math.max(0,x));target.setScaleY(Math.max(0,y));target.setTranslationX(offset);target.setTranslationY(lerp(startDy,endDy,f));setAlpha(opacityValue);
+            target.setScaleX(scaleX.sample(t,x,0,Float.MAX_VALUE));
+            target.setScaleY(scaleY.sample(t,y,0,Float.MAX_VALUE));
+            target.setTranslationX(slideX.sample(t,offset,-Float.MAX_VALUE,Float.MAX_VALUE));
+            target.setTranslationY(slideY.sample(t,lerp(startDy,endDy,f),-Float.MAX_VALUE,Float.MAX_VALUE));
+            setAlpha(fadeAlpha.sample(t,opacityValue,0,1));
         });
         return frames;
     }

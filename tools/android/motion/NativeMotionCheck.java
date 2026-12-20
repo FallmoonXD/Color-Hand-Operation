@@ -225,6 +225,7 @@ public final class NativeMotionCheck {
             }
         }
         previewSprings(context,force);
+        interruption(context);
         View sample=new View(context);sample.layout(0,0,200,160);
         for(boolean left:new boolean[]{true,false})for(ToolAnimation.Style entry:ToolAnimation.choices(true)){
             if(entry==ToolAnimation.Style.DEFAULT)continue;
@@ -261,6 +262,46 @@ public final class NativeMotionCheck {
                     &&Math.abs(((Number)field(state,"b")).doubleValue())<.75*62.5)return ms;
         }
         throw new AssertionError("The stock sidebar spring did not settle");
+    }
+    private static float drawnX(View v){return v.getTranslationX()+(1-v.getScaleX())*v.getPivotX();}
+    private static float drawnY(View v){return v.getTranslationY()+(1-v.getScaleY())*v.getPivotY();}
+    private static void interruption(Context context)throws Exception{
+        for(boolean left:new boolean[]{false,true})for(ToolAnimation.Style entry:new ToolAnimation.Style[]{
+                ToolAnimation.Style.VOLUME,ToolAnimation.Style.SIDEBAR,ToolAnimation.Style.ANCHOR,
+                ToolAnimation.Style.CENTER,ToolAnimation.Style.SLIDE,ToolAnimation.Style.SHEET}){
+            View target=new View(context);target.layout(0,0,320,580);
+            ToolMotionPlayer player=new ToolMotionPlayer(target,left,140,true,target::setAlpha);
+            int[] ends={0,0,0};
+            player.prepare();player.play(entry,true,()->ends[0]++);
+            android.animation.ValueAnimator open=(android.animation.ValueAnimator)field(player,"animator");
+            open.setCurrentPlayTime(64);
+            float x=drawnX(target),y=drawnY(target),a=target.getAlpha(),s=target.getScaleX();
+            open.setCurrentPlayTime(72);
+            float dx=(drawnX(target)-x)/8,dy=(drawnY(target)-y)/8;
+            float da=(target.getAlpha()-a)/8,ds=(target.getScaleX()-s)/8;
+            x=drawnX(target);y=drawnY(target);a=target.getAlpha();s=target.getScaleX();
+            player.reanchor(!left,406);
+            player.play(ToolAnimation.Style.VOLUME,false,()->ends[1]++);
+            android.animation.ValueAnimator close=(android.animation.ValueAnimator)field(player,"animator");
+            close.setCurrentPlayTime(1);
+            near("interrupted X velocity "+entry,dx,drawnX(target)-x,.15);
+            near("interrupted Y velocity "+entry,dy,drawnY(target)-y,.15);
+            near("interrupted alpha velocity "+entry,da,target.getAlpha()-a,.001);
+            near("interrupted scale velocity "+entry,ds,target.getScaleX()-s,.001);
+            close.setCurrentPlayTime(100);close.setCurrentPlayTime(108);
+            x=drawnX(target);y=drawnY(target);
+            player.play(entry,true,()->ends[2]++);
+            android.animation.ValueAnimator reopened=(android.animation.ValueAnimator)field(player,"animator");
+            if(reopened!=null){
+                reopened.setCurrentPlayTime(0);
+                near("exit reversal X",x,drawnX(target),.001);
+                near("exit reversal Y",y,drawnY(target),.001);
+                reopened.end();
+            }
+            near("obsolete completions",0,ends[0]+ends[1],0);near("final completion",1,ends[2],0);
+            near("reopen visible",1,target.getAlpha(),.001);near("reopen at rest X",0,drawnX(target),.001);
+            near("reopen at rest Y",0,drawnY(target),.001);player.cancel();
+        }
     }
     private static void previewSprings(Context context,Class<?> force)throws Exception{
         float density=context.getResources().getDisplayMetrics().density,w=260*density,h=w*6/7;

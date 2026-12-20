@@ -4,7 +4,8 @@
 
 | CHO 组件 | ColorOS 实现或资源 | 使用的参数 |
 | --- | --- | --- |
-| 快速工具、小组件、快速启动、任务切换器、虚拟触控板、放大镜、居中确认框 | Settings 的 `coui_center_dialog_enter/exit` | 进入 250 ms，透明度 0→1、缩放 0.8→1，曲线 (0.3,0,0.1,1)。退出 150 ms，只淡出，曲线 (0.3,0,1,1)。入场被打断时从当前状态退出 |
+| 快速工具（默认） | SystemUI 单条音量窗弹簧 | 本机进入 700 ms、退出 500 ms。首次布局时开始淡入，同时准备玻璃材质。缩放中心跟随触发侧和手指高度 |
+| 小组件、快速启动、任务切换器、虚拟触控板、放大镜、居中确认框，以及选用「原地浮现」的快速工具 | Settings 的 `coui_center_dialog_enter/exit` | 进入 250 ms，透明度 0→1、缩放 0.8→1，曲线 (0.3,0,0.1,1)。退出 150 ms，只淡出，曲线 (0.3,0,1,1)。入场被打断时从当前状态退出 |
 | 键盘快捷方式、颜色和选择底部弹层 | `coui_bottom_dialog_enter/exit` | 上下平移各 250 ms，进入和退出分别使用上面的两条曲线。二级窗口先关，移除后再执行选项回调 |
 | 首页更多、浮窗里的锚定菜单 | Settings 的 `DefaultScreenAnimationController`、`PopupMotionAnimateKitController`、`PopupGravityMotionParamsExtKt` | 透明度进入和退出的 response 分别为 0.27 / 0.23 秒，bounce 都为 0。缩放分别为 0.40/0.20 和 0.21/0（response/bounce）。两条弹簧独立结束。沿用 CHO 的锚点和避让规则 |
 | 设置页面、工具编辑 Activity、预测返回 | `coui_{open,close}_slide_*`、框架 `BackProgressAnimator.onBackCancelled` | 四组页面转场均为 350 ms，透明度和位移各走对应插值。系统已经把取消的返回进度送回零，最后一帧直接归位 |
@@ -18,21 +19,37 @@
 
 第三方小组件内部、输入法、系统授权页和外部应用的转场由对应应用或系统绘制。对照覆盖 CHO 控制的动画属性，正常运行无需加载厂商 APK 的代码。
 
+## 快速连续操作
+
+0.5.3 保留上表的正常播放参数。页面、浮窗、弹窗、菜单和选择控件反向时，先承接上一帧实际绘制的位置和速度，再回到目标曲线。窗口改变缩放中心时同步换算位置和速度。衔接只作用于被打断的动画，时间上限为 40 ms，不延长原动画。系统动画倍率由 Android 应用一次。
+
+已经显示的音量按钮沿用当前窗口。正在退场的同一音量窗口反向时，先移除原来的关闭回调。音量窗外的普通点击由前台应用接收一次。
+
+快速工具和小组件在按下窗外时开始退出，并消费这次点击以保护下层页面。下一次打开仍要等旧面板退出，期间只保留最新一次请求。
+
+以透明画面开始的工具在布局可用后即可开始动效。背景首帧到达时，已显示的实底按原有材质曲线切换到原生背景。完全不透明的入场保留原来的就绪等待与超时回退。
+
 ## 复测
 
-使用 JDK 21 构建并覆盖安装同一份 `:app:assembleRelease`。在已解锁的一加上开启 CHO 无障碍服务，使用 1× 系统动画倍率。
+使用 JDK 21 和仓库的 Gradle。下面的设备测试在已解锁的 PKR110、系统动画倍率 1×、已安装对应 CHO 的环境下执行。真实手势使用 LSPosed。独立测试进程不需要启用 CHO 的任何输入服务。
 
 ~~~powershell
-$env:CHO_TEST_READ_RELEASE_PREFS='1'
-python tools/verify_native_motion.py
-python tools/verify_panel_exit.py --back-handle right --output verification/coloros-native-motion
-python tools/verify_motion_modes.py --handle right --notification-tile --output verification/coloros-native-motion
+.\gradlew.bat :app:assembleRelease :app:lintRelease :lsp:assembleDebug :lsp:lintDebug --offline
+python -X utf8 tools/verify_native_motion.py --matrix --out verification/coui-installed
 ~~~
 
-`--back-handle` 用已经设为短直滑返回的主触钮。第三项的 `--handle` 会暂时改动一个可恢复的手势，结束时核对原配置。环境变量供已 Root 的手机运行测试时只读核对配置。
+输出目录使用新名称。省略 --out 时只在临时目录生成测试文件。测试包使用单独的应用 ID，结束时核对自身 APK 哈希并卸载。系统设置、系统界面的动画类和资源只用于测试对照。CHO 的生产代码读取资源表，不把这些厂商组件打进 APK。
 
-第一项安装独立测试包，在自己的进程中同时加载本机 Settings、SystemUI 和已安装的 CHO APK。它逐点比较实际动画资源的矩阵、透明度、原生弹簧和动画矢量，并挂载 CHO 控件检查反向切换、取消和关闭回调。结束后核对并卸载测试包。第二项分析录屏中间帧和窗口移除时刻。第三项覆盖动画关闭、0.5×、2×、横屏常驻、主题、大字体、关闭模糊、试划、屏幕自由移动和放大镜。
+在覆盖升级之前，可以增加 --local 参数，让独立测试进程装载刚构建的发行包字节码。该模式仍从已安装的 CHO 读取资源，适用于资源表和材质文件兼容的开发包。--matrix 额外验证以下项目。
 
-窗外点击是否落到下层、系统音量条、快速工具媒体按钮、菜单首帧、短页顶部渐变和应用快捷方式展开另有实机回归。记录保存在本地 `verification/coloros-native-motion/`。这些数据对应本机固件，其他厂商的资源、动画等级和刷新率需要分别验证。
+- 不同屏宽、夜间模式、字体倍率的设置页面，检查文字裁切、首帧遮挡、左右触钮方向图标和搜索清除按钮。
+- 在测试应用的偏好文件里检查旧配置、备份限制和动作能力提示。
+- 使用生成的硬件缓冲区检查背景映射、队列替换、窗口缩放和退出释放。真实的原生模糊服务还需在主包另测。
+- 将合成的接触轨迹交给生产识别器和试划回传通道，检查长按、未达到门槛、取消、旧回调及拖动中状态刷新。该步骤不会向系统注册输入监听。
 
-发布构建也运行完整 Android Lint。旧代码中的方向、系统栏和快捷方式标志改用数值相同的 SDK 常量。包可见性检查在清单里单独注明用途：恢复的手势、快捷方式和小组件可能来自没有桌面入口的包。安装权限与之前相同。
+真实设备验收还要确认已加载模块与安装包一致，按下窗外时能退场，切换系统模糊后取景数能回到零，以及正常手势与试划隔离。完成后恢复原配置并息屏。安装包检查使用下列命令。
+
+~~~powershell
+python -X utf8 validation/lsp/apk_check.py --integrated
+python -X utf8 validation/lsp/check_device_scope.py
+~~~

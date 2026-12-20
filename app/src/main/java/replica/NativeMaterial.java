@@ -34,7 +34,9 @@ final class NativeMaterial implements View.OnAttachStateChangeListener, ViewTree
     private Frame frame,pending;
     private final Rect anchor=new Rect(),mappedRegion=new Rect();
     private float drawnScaleX=Float.NaN,drawnScaleY=Float.NaN;
-    private int drawnX,drawnY;
+    private int drawnX,drawnY,rotation=-1,displayId=-1,displayWidthDp,displayHeightDp,displayDensity;
+    private Object themeToken;
+    private boolean mappingDirty=true;
     private BitmapShader input;
     private IBinder service;
     private Binder callback;
@@ -49,7 +51,7 @@ final class NativeMaterial implements View.OnAttachStateChangeListener, ViewTree
         if(++initialCaptureAttempts<4)NativeBlur.main.postDelayed(this,64);
     }};
     private volatile int generation;
-    private boolean active,requested,failed,blurDisabled,deliveryPosted;
+    private boolean active,requested,failed,deliveryPosted;
     private int lastWindowBlur=-1;
     private int alpha=255,frameCount;
     private long firstFrame;
@@ -89,15 +91,20 @@ final class NativeMaterial implements View.OnAttachStateChangeListener, ViewTree
         this.context=c;this.kind=kind;this.owner=owner;
         radius=PanelStyle.dp(c,corner);density=c.getResources().getDisplayMetrics().density;dark=ColorOsTheme.dark(c);blurAllowed=ColorOsTheme.materialBlur(c);strokeAllowed=ColorOsTheme.materialStroke(c);
         if(blurAllowed)NativeBlur.prepare(c);
+    }
+    /** Disabled materials, detached surfaces and unsupported systems never compile a native shader. */
+    private void ensureShader(){
+        if(shader!=null||failed)return;
         try {
             org.lsposed.hiddenapibypass.HiddenApiBypass.addHiddenApiExemptions("Landroid/view/View;","Landroid/view/ViewRootImpl;");
-            if(source==null)try(java.io.InputStream in=c.getAssets().open("coloros-native-live.agsl")){
+            if(source==null)try(java.io.InputStream in=context.getAssets().open("coloros-native-live.agsl")){
                 java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();byte[] b=new byte[4096];int n;
                 while((n=in.read(b))!=-1)out.write(b,0,n);source=out.toString("UTF-8");
             }
             shader=new RuntimeShader(source);uniform("uMatrix",1,0,0,0,1,0,0,0,1);uniform("uMatrixParams",1,1,0,0);
             shader.setIntUniform("uEnableBlend",1);shader.setIntUniform("uEnableMetaBall",0);
             applyPalette();uniform("u_edgeReferenceAspect",60f/140f);
+            if(!bounds.isEmpty())applyBounds();
         }catch(Throwable e){failed=true;android.util.Log.w("ReplicaNativeMaterial","Native shader unavailable",e);}
     }
     private void uniform(String name,float... values){shader.setFloatUniform(name,values);}
@@ -112,6 +119,9 @@ final class NativeMaterial implements View.OnAttachStateChangeListener, ViewTree
         uniform("u_shadowArray",1,1,1,strokeAllowed?(dark?.07f:.15f):0,0,0,40*s,0,36*s,1.3f,1.3f,20,.5f,6*s,20,.3f);
     }
     void themeChanged(){
+        Object token=ColorOsTheme.policyToken(context);
+        if(themeToken==token)return;
+        themeToken=token;
         boolean nextDark=ColorOsTheme.dark(context),nextBlur=ColorOsTheme.materialBlur(context),nextStroke=ColorOsTheme.materialStroke(context);
         if(dark==nextDark&&blurAllowed==nextBlur&&strokeAllowed==nextStroke)return;
         boolean blurChanged=blurAllowed!=nextBlur;dark=nextDark;blurAllowed=nextBlur;strokeAllowed=nextStroke;
@@ -139,13 +149,19 @@ final class NativeMaterial implements View.OnAttachStateChangeListener, ViewTree
     public void onViewAttachedToWindow(View v){
         if(attached)return;attached=true;host.getViewTreeObserver().addOnPreDrawListener(this);themeChanged();setBlur(false);startNative();
     }
-    private void startNative(){if(active||!attached||failed||!blurAllowed)return;active=true;NativeBlur.add(this,context);}
+    private void startNative(){
+        if(active||!attached||failed||!blurAllowed||NativeBlur.unavailable())return;
+        ensureShader();
+        if(failed){setBlur(false);startEntrance("shader-unavailable");return;}
+        active=true;NativeBlur.add(this,context);
+    }
     private void stopNative(){removeRequest();if(active){active=false;NativeBlur.remove(this);}clearFrame();}
     public void onViewDetachedFromWindow(View v){release();}
     private void release(){
         cancelEntrance();
         if(host!=null&&host.getViewTreeObserver().isAlive())host.getViewTreeObserver().removeOnPreDrawListener(this);
-        attached=false;stopNative();
+        attached=false;stopNative();displayId=rotation=-1;anchor.setEmpty();
+        drawnScaleX=drawnScaleY=Float.NaN;
     }
     public boolean onPreDraw(){
         if(!attached)return true;themeChanged();
@@ -153,15 +169,10 @@ final class NativeMaterial implements View.OnAttachStateChangeListener, ViewTree
         // Keep enforcing the system's disabled state even without a native client.
         if(!blurAllowed){setBlur(false);return true;}
         if(failed){setBlur(false);return true;}
+        if(!active)startNative();
+        if(!active)return true;
         if(service==null){NativeBlur.ensure();if(NativeBlur.service!=null)connect(NativeBlur.service);}
         else updateCapture();
-        host.getLocationOnScreen(xy);float sx=host.getScaleX(),sy=host.getScaleY();
-        if(drawnX!=xy[0]||drawnY!=xy[1]||drawnScaleX!=sx||drawnScaleY!=sy){
-            drawnX=xy[0];drawnY=xy[1];drawnScaleX=sx;drawnScaleY=sy;
-            // View scale/translation can reuse a cached RenderNode. Re-record the inverse mapping
-            // in this traversal even when a static desktop produces no new blur buffers.
-            owner.invalidateSelf();host.invalidate();
-        }
         return true;
     }
     void connect(IBinder binder){
@@ -169,7 +180,9 @@ final class NativeMaterial implements View.OnAttachStateChangeListener, ViewTree
         try{
             Object root=View.class.getMethod("getViewRootImpl").invoke(host);
             Parcelable surface=(Parcelable)root.getClass().getMethod("getSurfaceControl").invoke(root);
-            readGeometry();service=binder;final int epoch=++generation;
+            readGeometry();
+            if(capture.isEmpty())return;
+            service=binder;final int epoch=++generation;
             callback=new Binder(){protected boolean onTransact(int code,Parcel data,Parcel reply,int flags)throws RemoteException{
                 if(code==INTERFACE_TRANSACTION){if(reply!=null)reply.writeString("com.oplus.blur.session.IBlurConnection");return true;}
                 data.enforceInterface("com.oplus.blur.session.IBlurConnection");
@@ -191,7 +204,22 @@ final class NativeMaterial implements View.OnAttachStateChangeListener, ViewTree
         }catch(Throwable e){failed=true;stopNative();startEntrance("native-unavailable");invalidateHost();android.util.Log.w("ReplicaNativeMaterial","Capture unavailable",e);}
     }
     private boolean readGeometry(){
-        host.getLocationOnScreen(xy);host.getDisplay().getRealSize(displaySize);
+        Display display=host.getDisplay();
+        if(display==null){capture.setEmpty();anchor.setEmpty();return false;}
+        android.content.res.Configuration config=host.getResources().getConfiguration();
+        int now=display.getRotation();
+        if(displayId!=display.getDisplayId()||rotation!=now||displayDensity!=config.densityDpi
+                ||displayWidthDp!=config.screenWidthDp||displayHeightDp!=config.screenHeightDp){
+            display.getRealSize(displaySize);
+            rotation=now;displayId=display.getDisplayId();displayDensity=config.densityDpi;
+            displayWidthDp=config.screenWidthDp;displayHeightDp=config.screenHeightDp;mappingDirty=true;
+        }
+        // One location read per traversal, shared by capture and the inverse transform.
+        host.getLocationOnScreen(xy);float sx=host.getScaleX(),sy=host.getScaleY();
+        if(drawnX!=xy[0]||drawnY!=xy[1]||drawnScaleX!=sx||drawnScaleY!=sy){
+            drawnX=xy[0];drawnY=xy[1];drawnScaleX=sx;drawnScaleY=sy;mappingDirty=true;
+            if(frame!=null){owner.invalidateSelf();host.invalidate();}
+        }
         // Capture a stable window-sized region, with room for its entrance/exit transforms.
         // Changing the crop every animation frame made older returned buffers appear to zoom.
         int x=Math.round(xy[0]-host.getTranslationX()-host.getPivotX()*(1-host.getScaleX()));
@@ -204,14 +232,17 @@ final class NativeMaterial implements View.OnAttachStateChangeListener, ViewTree
             capture.set(Math.max(0,x-pad),Math.max(0,y-pad),Math.min(displaySize.x,anchor.right+pad),Math.min(displaySize.y,anchor.bottom+pad));
             android.util.Log.i("ReplicaFrame","CAPTURE "+id+" region="+capture+" anchor="+anchor);
         }
+        if(!changed)return false;
         displayBounds.set(0,0,displaySize.x,displaySize.y);
         params[1]=1;params[2]=230*density/3.5f;params[3]=capture.left;params[4]=capture.top;params[5]=capture.right;params[6]=capture.bottom;
-        params[16]=2;params[17]=1;params[18]=-1;params[29]=1;return changed;
+        params[16]=2;params[17]=1;params[18]=-1;params[29]=1;return true;
     }
     private void updateCapture(){
         if(!requested)return;
-        int oldW=displayBounds.width(),oldH=displayBounds.height();boolean changed=readGeometry();
-        if(oldW!=displayBounds.width()||oldH!=displayBounds.height()){
+        int oldW=displayBounds.width(),oldH=displayBounds.height(),oldRotation=rotation,oldDisplay=displayId;
+        boolean changed=readGeometry();
+        if(capture.isEmpty()){removeRequest();clearFrame();invalidateHost();return;}
+        if(oldW!=displayBounds.width()||oldH!=displayBounds.height()||oldRotation!=rotation||oldDisplay!=displayId){
             IBinder old=service;removeRequest();clearFrame();connect(old);return;
         }
         if(!changed)return;
@@ -232,13 +263,16 @@ final class NativeMaterial implements View.OnAttachStateChangeListener, ViewTree
         synchronized(this){
             if(epoch!=generation){next.recycle();return;}
             if(pending!=null)pending.bitmap.recycle();pending=received;
-            if(deliveryPosted)return;deliveryPosted=true;
+            if(deliveryPosted)return;
+            deliveryPosted=true;NativeBlur.main.post(deliver);
         }
-        NativeBlur.main.post(()->{
+    }
+    private final Runnable deliver=this::deliverLatest;
+    private void deliverLatest(){
             Frame latest;synchronized(this){latest=pending;pending=null;deliveryPosted=false;}
             if(latest==null)return;
             if(!active||!blurAllowed||!requested){latest.bitmap.recycle();return;}
-            frame=latest;input=new BitmapShader(frame.bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);input.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
+            frame=latest;mappingDirty=true;input=new BitmapShader(frame.bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);input.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
             if(firstFrame==0){firstFrame=SystemClock.uptimeMillis();
                 NativeBlur.main.removeCallbacks(requestInitialFrame);
                 boolean crossfade=fallbackVisible&&ValueAnimator.areAnimatorsEnabled();
@@ -247,7 +281,6 @@ final class NativeMaterial implements View.OnAttachStateChangeListener, ViewTree
                 startEntrance("native");
             }
             frameCount++;NativeBlur.frames.incrementAndGet();invalidateHost();
-        });
     }
     private void removeRequest(){
         NativeBlur.main.removeCallbacks(requestInitialFrame);captureSurface=null;
@@ -269,27 +302,37 @@ final class NativeMaterial implements View.OnAttachStateChangeListener, ViewTree
         materialFade.start();
     }
     private void clearFrame(){
-        synchronized(this){if(pending!=null)pending.bitmap.recycle();pending=null;}
+        synchronized(this){
+            NativeBlur.main.removeCallbacks(deliver);
+            if(pending!=null)pending.bitmap.recycle();
+            pending=null;deliveryPosted=false;
+        }
         // Displayed hardware bitmaps may still be referenced by RenderThread; let it release them.
         if(materialFade!=null){materialFade.removeAllUpdateListeners();materialFade.cancel();materialFade=null;}
-        frame=null;input=null;paint.setShader(null);firstFrame=0;fallbackVisible=false;mix=1;
-        if(shader!=null)shader.setInputShader("uniBDFBitmap",new LinearGradient(0,0,1,1,Color.TRANSPARENT,Color.TRANSPARENT,Shader.TileMode.CLAMP));
+        boolean bound=input!=null;
+        frame=null;input=null;mappingDirty=true;paint.setShader(null);firstFrame=0;fallbackVisible=false;mix=1;
+        if(bound&&shader!=null)try{shader.setInputShader("uniBDFBitmap",new LinearGradient(0,0,1,1,Color.TRANSPARENT,Color.TRANSPARENT,Shader.TileMode.CLAMP));}
+        catch(RuntimeException invalidShader){shader=null;failed=true;}
         setBlur(false);
     }
     private void setBlur(boolean nativeReady){
         if(window==null)return;int desired=!blurAllowed||nativeReady||!attached?0:PanelStyle.blurRadius(context);
         if(blurAllowed&&lastWindowBlur==desired)return;
-        try{window.setBackgroundBlurRadius(desired);lastWindowBlur=desired;blurDisabled=nativeReady;}catch(Exception ignored){}
+        try{window.setBackgroundBlurRadius(desired);lastWindowBlur=desired;}catch(Exception ignored){}
     }
     void bounds(Rect r){
-        bounds.set(r);if(failed)return;
-        float w=r.width(),h=r.height(),corner=Math.min(radius,Math.min(w,h)/2),weight=Math.abs(w-h)<3?1:2;
+        if(bounds.equals(r))return;
+        bounds.set(r);mappingDirty=true;
+        if(shader!=null&&!failed&&!r.isEmpty())applyBounds();
+    }
+    private void applyBounds(){
+        float w=bounds.width(),h=bounds.height(),corner=Math.min(radius,Math.min(w,h)/2),weight=Math.abs(w-h)<3?1:2;
         uniform("u_commonArray",w/2,h/2,w/2,h/2,w/2,h/2,corner,weight);uniform("u_size",w,h);uniform("u_corner",corner);uniform("u_weight",weight);
     }
     private void mapBackdrop(){
         // Use the metadata belonging to this buffer, not the latest requested crop or view size.
         matrix.reset();mappedRegion.set(frame.region);
-        int currentRotation=host.getDisplay().getRotation();
+        int currentRotation=rotation;
         int turn=(currentRotation%2==frame.rotation%2)?0:(frame.rotation-currentRotation+4)%4;
         if(turn!=0){
             float w=frame.bitmap.getWidth(),h=frame.bitmap.getHeight();matrix.postRotate(turn*90f);
@@ -300,10 +343,9 @@ final class NativeMaterial implements View.OnAttachStateChangeListener, ViewTree
             else if(turn==2)mappedRegion.set(bw-r.right,bh-r.bottom,bw-r.left,bh-r.top);
             else mappedRegion.set(r.top,bw-r.right,r.bottom,bw-r.left);
         }
-        host.getLocationOnScreen(xy);
         matrix.postScale(1/frame.scale,1/frame.scale);
-        matrix.postTranslate(mappedRegion.left-xy[0],mappedRegion.top-xy[1]);
-        matrix.postScale(1/Math.max(.001f,host.getScaleX()),1/Math.max(.001f,host.getScaleY()));
+        matrix.postTranslate(mappedRegion.left-drawnX,mappedRegion.top-drawnY);
+        matrix.postScale(1/Math.max(.001f,drawnScaleX),1/Math.max(.001f,drawnScaleY));
         matrix.postTranslate(-bounds.left,-bounds.top);
     }
     void draw(Canvas canvas,Drawable fallback){
@@ -313,8 +355,11 @@ final class NativeMaterial implements View.OnAttachStateChangeListener, ViewTree
         }
         try{
             if(mix<1)fallback.draw(canvas);else setBlur(true);
-            mapBackdrop();input.setLocalMatrix(matrix);
-            shader.setInputShader("uniBDFBitmap",input);paint.setShader(shader);paint.setAlpha(Math.round(alpha*mix));
+            if(mappingDirty){
+                mapBackdrop();input.setLocalMatrix(matrix);
+                shader.setInputShader("uniBDFBitmap",input);paint.setShader(shader);mappingDirty=false;
+            }
+            paint.setAlpha(Math.round(alpha*mix));
             int save=canvas.save();canvas.translate(bounds.left,bounds.top);canvas.drawRect(0,0,bounds.width(),bounds.height(),paint);canvas.restoreToCount(save);
         }catch(Throwable e){failed=true;stopNative();startEntrance("native-failed");fallback.draw(canvas);android.util.Log.e("ReplicaNativeMaterial","Native draw failed",e);}
     }

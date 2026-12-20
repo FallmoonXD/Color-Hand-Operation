@@ -12,7 +12,9 @@ final class ColorPalettePicker extends View {
     private final ColorPaletteState state;
     private final Runnable changed;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF square=new RectF(),grid=new RectF();
+    private final RectF square=new RectF(),grid=new RectF(),gridCell=new RectF();
+    private LinearGradient lightness,saturation;
+    private int lastHue;
     private float cx,cy,radius,stroke,unit;
     private SweepGradient ring;
     private boolean gridMode;
@@ -29,19 +31,25 @@ final class ColorPalettePicker extends View {
         stroke=diameter*38/233;radius=(diameter-stroke)/2;float side=diameter*90/233;
         square.set(cx-side/2,cy-side/2,cx+side/2,cy+side/2);
         unit=Math.max(1,Math.min((getWidth()-dp(8))/12f,(getHeight()-dp(8))/10f));grid.set(cx-unit*6,cy-unit*5,cx+unit*6,cy+unit*5);
+        lightness=new LinearGradient(square.left,square.top,square.left,square.bottom,Color.TRANSPARENT,Color.BLACK,Shader.TileMode.CLAMP);
+        saturation=null;
         ring=new SweepGradient(cx,cy,new int[]{Color.RED,Color.MAGENTA,Color.BLUE,Color.CYAN,Color.GREEN,Color.YELLOW,Color.RED},null);
     }
     @Override protected void onSizeChanged(int w,int h,int ow,int oh){super.onSizeChanged(w,h,ow,oh);geometry();}
     @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);if(ring==null)geometry();paint.setStyle(Paint.Style.FILL);paint.setShader(null);paint.setAlpha(255);
         if(gridMode){
-            RectF cell=new RectF();for(int i=0;i<120;i++){cell(i,cell);paint.setColor(GalleryPaletteColors.COLORS[i]);canvas.drawRect(cell,paint);}
+            RectF cell=gridCell;for(int i=0;i<120;i++){cell(i,cell);paint.setColor(GalleryPaletteColors.COLORS[i]);canvas.drawRect(cell,paint);}
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(.5f));paint.setColor(ColorOsTheme.tertiary(getContext()));canvas.drawRect(grid,paint);
             int selected=selectedCell();if(selected>=0){cell(selected,cell);cell.inset(dp(1.5f),dp(1.5f));paint.setStrokeWidth(dp(3));paint.setColor(Color.WHITE);canvas.drawRect(cell,paint);paint.setStrokeWidth(dp(.7f));paint.setColor(0x70000000);canvas.drawRect(cell,paint);}paint.setStyle(Paint.Style.FILL);return;
         }
         paint.setShader(ring);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(stroke);canvas.drawCircle(cx,cy,radius,paint);paint.setStyle(Paint.Style.FILL);
         int hue=ColorPaletteState.hsv(255,state.hue(),1,1);
-        paint.setShader(new LinearGradient(square.left,square.top,square.right,square.top,Color.WHITE,hue,Shader.TileMode.CLAMP));canvas.drawRect(square,paint);
-        paint.setShader(new LinearGradient(square.left,square.top,square.left,square.bottom,Color.TRANSPARENT,Color.BLACK,Shader.TileMode.CLAMP));canvas.drawRect(square,paint);paint.setShader(null);
+        if(saturation==null||lastHue!=hue){
+            saturation=new LinearGradient(square.left,square.top,square.right,square.top,Color.WHITE,hue,Shader.TileMode.CLAMP);
+            lastHue=hue;
+        }
+        paint.setShader(saturation);canvas.drawRect(square,paint);
+        paint.setShader(lightness);canvas.drawRect(square,paint);paint.setShader(null);
         double angle=Math.toRadians(state.hue());float hx=cx+radius*(float)Math.cos(angle),hy=cy-radius*(float)Math.sin(angle);
         marker(canvas,hx,hy,stroke*14/38,stroke*5/38,hue);
         marker(canvas,square.left+square.width()*state.saturation(),square.bottom-square.height()*state.value(),dp(6),dp(2),state.color()|0xff000000);

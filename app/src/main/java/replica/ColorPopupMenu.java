@@ -58,6 +58,7 @@ public final class ColorPopupMenu implements AutoCloseable {
     private LinearLayout content;
     private TextView heading, description;
     private ValueAnimator animator;
+    private final MotionHandoff opacityTrack=new MotionHandoff(),scaleTrack=new MotionHandoff();
     private ColorOsTheme.Subscription theme;
     private Application.ActivityLifecycleCallbacks lifecycle;
     private ViewTreeObserver tree;
@@ -260,6 +261,7 @@ public final class ColorPopupMenu implements AutoCloseable {
         content.setAlpha(alpha);
     }
     private void animate(boolean enter,Runnable done){
+        boolean interrupted=animator!=null&&animator.isRunning();
         if(animator!=null){animator.removeAllUpdateListeners();animator.removeAllListeners();animator.cancel();}
         float end=enter?1:0;
         if(!ValueAnimator.areAnimatorsEnabled()||ColorOsTheme.animationScale(context)==0){setReveal(end);card.setScaleX(end);card.setScaleY(end);if(done!=null)done.run();return;}
@@ -269,7 +271,13 @@ public final class ColorPopupMenu implements AutoCloseable {
         int duration=Math.max(alpha.durationMs,scale.durationMs);
         animator=ValueAnimator.ofFloat(0,duration);animator.setDuration(duration);
         animator.setInterpolator(new LinearInterpolator());
-        animator.addUpdateListener(value->{float t=(float)value.getAnimatedValue();setReveal(alpha.valueAt(t));float s=scale.valueAt(t);card.setScaleX(s);card.setScaleY(s);});
+        opacityTrack.start(content.getAlpha(),opacityTrack.velocity(),duration,interrupted);
+        scaleTrack.start(card.getScaleX(),scaleTrack.velocity(),duration,interrupted);
+        animator.addUpdateListener(value->{
+            float t=(float)value.getAnimatedValue();
+            setReveal(opacityTrack.sample(t,alpha.valueAt(t),0,1));
+            float s=scaleTrack.sample(t,scale.valueAt(t),0,Float.MAX_VALUE);card.setScaleX(s);card.setScaleY(s);
+        });
         if(done!=null)animator.addListener(new AnimatorListenerAdapter(){@Override public void onAnimationEnd(Animator animation){done.run();}});
         animator.start();
     }

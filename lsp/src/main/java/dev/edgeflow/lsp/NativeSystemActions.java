@@ -29,7 +29,7 @@ final class NativeSystemActions {
 
     NativeSystemActions(Context context) {
         this.context=context;
-        if(!BackendIdentity.PKR110_BUILD.equals(Build.FINGERPRINT))return;
+        if(!BackendIdentity.verifiedFirmware(Build.FINGERPRINT))return;
         services.add("assistant");
         if(permission("android.permission.WRITE_SECURE_SETTINGS")){
             services.add("auto_brightness");

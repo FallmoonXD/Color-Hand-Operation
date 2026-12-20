@@ -52,6 +52,8 @@ public final class ColorActionSheet implements AutoCloseable {
     private TextView heading,cancel;
     private ImageView close;
     private ValueAnimator animator;
+    private final MotionHandoff travel=new MotionHandoff();
+    private float dragVelocity;
     private ColorOsTheme.Subscription theme;
     private Application.ActivityLifecycleCallbacks lifecycle;
     private final IdentityHashMap<TextView,TextRole> roles=new IdentityHashMap<>();
@@ -232,11 +234,18 @@ public final class ColorActionSheet implements AutoCloseable {
         panel.setTranslationY((1-reveal)*distance);shade.setAlpha(.28f*reveal);
     }
     private void animateTo(float end,Runnable done){
-        if(animator!=null){animator.removeAllListeners();animator.cancel();}
+        boolean interrupted=animator!=null&&animator.isRunning();
+        float start=reveal,speed=interrupted?travel.velocity():dragVelocity;
+        dragVelocity=0;stopAnimation();
         panel.setVisibility(View.VISIBLE);
-        if(!ValueAnimator.areAnimatorsEnabled()||ColorOsTheme.animationScale(owner)==0){pose(end);if(done!=null)done.run();return;}
-        animator=ValueAnimator.ofFloat(reveal,end);animator.setDuration(ColorMotion.SHEET_MS);animator.setInterpolator(end==1?ColorMotion.ENTER:ColorMotion.EXIT);
-        animator.addUpdateListener(value->pose((float)value.getAnimatedValue()));
+        if(!ValueAnimator.areAnimatorsEnabled()||ColorOsTheme.animationScale(owner)==0||start==end&&speed==0){pose(end);if(done!=null)done.run();return;}
+        travel.start(start,speed,ColorMotion.SHEET_MS,interrupted||speed!=0);
+        android.animation.TimeInterpolator curve=end==1?ColorMotion.ENTER:ColorMotion.EXIT;
+        animator=ValueAnimator.ofFloat(0,1);animator.setDuration(ColorMotion.SHEET_MS);animator.setInterpolator(null);
+        animator.addUpdateListener(value->{
+            float t=(float)value.getAnimatedValue();
+            pose(travel.sample(t*ColorMotion.SHEET_MS,start+(end-start)*curve.getInterpolation(t),0,1));
+        });
         if(done!=null)animator.addListener(new AnimatorListenerAdapter(){@Override public void onAnimationEnd(Animator animation){done.run();}});
         animator.start();
     }
@@ -300,11 +309,24 @@ public final class ColorActionSheet implements AutoCloseable {
         VelocityTracker velocity;float startY,base;int pointer=-1;boolean dragging;
         @Override public boolean onTouch(View v,MotionEvent e){
             if(closing||closed||suspended)return true;int action=e.getActionMasked();
-            if(action==MotionEvent.ACTION_DOWN){clear();if(animator!=null){animator.removeAllListeners();animator.cancel();}pointer=e.getPointerId(0);startY=e.getRawY();base=panel.getTranslationY();velocity=VelocityTracker.obtain();velocity.addMovement(e);return true;}
+            if(action==MotionEvent.ACTION_DOWN){clear();dragVelocity=0;stopAnimation();pointer=e.getPointerId(0);startY=e.getRawY();base=panel.getTranslationY();velocity=VelocityTracker.obtain();velocity.addMovement(e);return true;}
             if(pointer<0)return false;if(velocity!=null)velocity.addMovement(e);
             if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_CANCEL){clear();animateTo(1,null);return true;}
             if(action==MotionEvent.ACTION_MOVE){float dy=e.getRawY()-startY;if(Math.abs(dy)>ViewConfiguration.get(owner).getScaledTouchSlop())dragging=true;if(dragging){float distance=panel.getHeight()+((FrameLayout.LayoutParams)panel.getLayoutParams()).bottomMargin;pose(1-Math.max(0,base+dy)/Math.max(1,distance));}return true;}
-            if(action==MotionEvent.ACTION_UP){float speed=0;if(velocity!=null){velocity.computeCurrentVelocity(1000);speed=velocity.getYVelocity(pointer);}boolean leave=dragging&&(panel.getTranslationY()>Math.min(dp(120),panel.getHeight()*.25f)||(speed>dp(900)&&panel.getTranslationY()>ViewConfiguration.get(owner).getScaledTouchSlop()));clear();if(leave)dismiss();else animateTo(1,null);return true;}
+            if(action==MotionEvent.ACTION_UP){
+                float speed=0;
+                if(velocity!=null){
+                    velocity.computeCurrentVelocity(1000,ViewConfiguration.get(owner).getScaledMaximumFlingVelocity());
+                    speed=velocity.getYVelocity(pointer);
+                }
+                boolean leave=dragging&&(panel.getTranslationY()>Math.min(dp(120),panel.getHeight()*.25f)
+                        ||(speed>dp(900)&&panel.getTranslationY()>ViewConfiguration.get(owner).getScaledTouchSlop()));
+                if(dragging){
+                    float distance=Math.max(1,panel.getHeight()+((FrameLayout.LayoutParams)panel.getLayoutParams()).bottomMargin);
+                    dragVelocity=Math.max(-.016f,Math.min(.016f,-speed*ValueAnimator.getDurationScale()/(1000f*distance)));
+                }
+                clear();if(leave)dismiss();else animateTo(1,null);return true;
+            }
             return true;
         }
         void clear(){if(velocity!=null){velocity.recycle();velocity=null;}pointer=-1;dragging=false;}

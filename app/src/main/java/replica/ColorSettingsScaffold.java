@@ -27,7 +27,8 @@ public final class ColorSettingsScaffold {
     private final Activity activity;
     private final TextView title;
     private final ColorAppBarMask mask;
-    private View searchHeader, emptyResults;
+    private View pinnedHeader, emptyResults;
+    private ScrollView sidePanel;
     private ListView resultList;
     private int statusInset;
     private View trailing;
@@ -36,7 +37,19 @@ public final class ColorSettingsScaffold {
 
     public ColorSettingsScaffold(Activity activity, String label, boolean home, Runnable onBack) {
         this.activity=activity;
-        root=new FrameLayout(activity);root.setClipChildren(false);page=new PageBody();page.setOrientation(LinearLayout.VERTICAL);
+        root=new FrameLayout(activity){
+            @Override protected void onMeasure(int width,int height){
+                // Reserve the editor header in the first layout. A later padding change can
+                // miss the first ScrollView layout when the root is already measured.
+                if(pinnedHeader!=null&&resultList==null){
+                    measureChildWithMargins(pinnedHeader,width,0,height,0);
+                    int top=headerBottom();
+                    if(scroll.getPaddingTop()!=top)scroll.setPadding(0,top,0,0);
+                }
+                super.onMeasure(width,height);
+            }
+        };
+        root.setClipChildren(false);page=new PageBody();page.setOrientation(LinearLayout.VERTICAL);
         root.addView(page,new FrameLayout.LayoutParams(-1,-1));
         root.setOnApplyWindowInsetsListener((v,insets)->{applyInsets(insets);return insets;});
         // A new page is attached to an already laid-out host. Seed padding before its
@@ -65,18 +78,31 @@ public final class ColorSettingsScaffold {
         scroll=new ColorSettingsScrollView(activity);scroll.setFillViewport(true);scroll.setClipToPadding(false);scroll.setVerticalScrollBarEnabled(false);page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         scroll.setPadding(0,dp(52),0,0);
         LinearLayout body=new LinearLayout(activity);body.setOrientation(LinearLayout.VERTICAL);scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
-        content=new LinearLayout(activity);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(16),dp(12),dp(16),dp(32));body.addView(content,new LinearLayout.LayoutParams(-1,-2));
+        content=new LinearLayout(activity);content.setOrientation(LinearLayout.VERTICAL);
+        int inset=ColorOsTheme.cardInset(activity);
+        content.setPadding(inset,dp(12),inset,dp(32));body.addView(content,new LinearLayout.LayoutParams(-1,-2));
         applyInsets(activity.getWindow().getDecorView().getRootWindowInsets());
         refreshColors();
     }
-    /** A pinned search field occupies the row immediately below the toolbar. */
-    void setSearchHeader(View search, LinearLayout.LayoutParams params) {
-        searchHeader=search;
+    /** A pinned search field or trial result occupies the row immediately below the toolbar. */
+    public void setPinnedHeader(View search, LinearLayout.LayoutParams params) {
+        pinnedHeader=search;
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(params.width,params.height);
         lp.setMargins(params.leftMargin,statusInset+dp(52)+params.topMargin,params.rightMargin,params.bottomMargin);
         root.addView(search,lp);
         search.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->updateHeader());
         root.requestApplyInsets();
+    }
+    /** Keep the live result in view beside a narrow editor, with independent vertical scroll. */
+    public void setSidePanel(View panel){
+        sidePanel=new ColorSettingsScrollView(activity);
+        sidePanel.setVerticalScrollBarEnabled(false);
+        sidePanel.setClipToPadding(false);
+        sidePanel.addView(panel,new ScrollView.LayoutParams(-1,-2));
+        page.setOrientation(LinearLayout.HORIZONTAL);page.setBaselineAligned(false);
+        page.addView(sidePanel,0,new LinearLayout.LayoutParams(0,-1,.45f));
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(0,-1,.55f));
+        updateHeader();
     }
     void setResultList(ListView list,View empty) {
         resultList=list;emptyResults=empty;
@@ -87,8 +113,9 @@ public final class ColorSettingsScaffold {
     public android.widget.EditText search(String hint, String initial, java.util.function.Consumer<String> changed) {
         SearchField field=new SearchField(activity,hint,initial,changed);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
-        lp.setMargins(dp(16),dp(4),dp(16),dp(6));
-        setSearchHeader(field,lp);
+        int inset=ColorOsTheme.cardInset(activity);
+        lp.setMargins(inset,dp(4),inset,dp(6));
+        setPinnedHeader(field,lp);
         return field.input;
     }
     /** ScrollView leaves a clickable child in charge when its content fits. Own only vertical
@@ -104,6 +131,7 @@ public final class ColorSettingsScaffold {
         PageBody(){super(activity);}
         private void applyPull(){for(int i=0;i<getChildCount();i++)getChildAt(i).setTranslationY(edge.position());}
         private boolean fits(){
+            if(sidePanel!=null)return false;
             View target=resultList!=null&&resultList.getVisibility()==VISIBLE?resultList:scroll;
             return !target.canScrollVertically(-1)&&!target.canScrollVertically(1);
         }
@@ -148,23 +176,32 @@ public final class ColorSettingsScaffold {
         @Override protected void onDetachedFromWindow(){cancelPull();super.onDetachedFromWindow();}
         private void cancelPull(){dragging=shortContact=false;gate.end();edge.reset();}
     }
-    private void updateHeader(){
+    private int headerBottom(){
         int bottom=statusInset+dp(52);
-        if(searchHeader!=null){
-            FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)searchHeader.getLayoutParams();
-            bottom=lp.topMargin+searchHeader.getMeasuredHeight()+lp.bottomMargin;
+        if(pinnedHeader!=null){
+            FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)pinnedHeader.getLayoutParams();
+            bottom=lp.topMargin+pinnedHeader.getMeasuredHeight()+lp.bottomMargin;
         }
+        return bottom;
+    }
+    private void updateHeader(){
+        int bottom=headerBottom();
         if(resultList!=null){
             if(resultList.getPaddingTop()!=bottom)resultList.setPadding(0,bottom,0,0);
             LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)emptyResults.getLayoutParams();
             if(lp.topMargin!=bottom){lp.topMargin=bottom;emptyResults.setLayoutParams(lp);}
         }else if(scroll.getPaddingTop()!=bottom)scroll.setPadding(0,bottom,0,0);
         int offset=scroll.getScrollY();
+        if(sidePanel!=null){
+            int top=bottom+dp(12);
+            if(sidePanel.getPaddingTop()!=top)sidePanel.setPaddingRelative(ColorOsTheme.cardInset(activity),top,0,dp(12));
+            offset=Math.max(offset,sidePanel.getScrollY());
+        }
         if(resultList!=null){
             View first=resultList.getChildAt(0);
             offset=!resultList.isShown()||first==null?0:resultList.getFirstVisiblePosition()>0?dp(30):resultList.getPaddingTop()-first.getTop();
         }
-        int extra=dp(searchHeader==null?24:8);
+        int extra=dp(pinnedHeader==null?24:8);
         int height=bottom+extra;
         // Only the overlay bounds follow the moving title. Avoid remeasuring the list on scroll.
         if(mask.getWidth()>0&&mask.getHeight()!=height)
@@ -176,12 +213,12 @@ public final class ColorSettingsScaffold {
     private void applyInsets(WindowInsets insets){
         if(insets==null)return;
         android.graphics.Insets n=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-        int bottom=searchHeader!=null?Math.max(n.bottom,insets.getInsets(WindowInsets.Type.ime()).bottom):n.bottom;
+        int bottom=pinnedHeader!=null?Math.max(n.bottom,insets.getInsets(WindowInsets.Type.ime()).bottom):n.bottom;
         root.setPadding(n.left,0,n.right,bottom);
         if(statusInset!=n.top){
             int delta=n.top-statusInset;statusInset=n.top;
             FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)bar.getLayoutParams();lp.topMargin=n.top;bar.setLayoutParams(lp);
-            if(searchHeader!=null){lp=(FrameLayout.LayoutParams)searchHeader.getLayoutParams();lp.topMargin+=delta;searchHeader.setLayoutParams(lp);}
+            if(pinnedHeader!=null){lp=(FrameLayout.LayoutParams)pinnedHeader.getLayoutParams();lp.topMargin+=delta;pinnedHeader.setLayoutParams(lp);}
         }
         updateHeader();
     }

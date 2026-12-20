@@ -3,7 +3,6 @@ import android.content.*;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.*;
-import android.provider.Settings;
 import java.util.*;
 import org.json.*;
 
@@ -11,14 +10,29 @@ import org.json.*;
 public final class GestureConfigProvider extends ContentProvider {
     private final Handler main=new Handler(Looper.getMainLooper());
     private SharedPreferences preferences;
+    // Same process as the editor. A revision describes the exact serialized payload, never a UI guess.
+    private static volatile String pendingRevision;
+    private static volatile long editGeneration;
+    static String pendingRevision(){return pendingRevision;}
     private final java.util.concurrent.ExecutorService sync=java.util.concurrent.Executors.newSingleThreadExecutor();
     private final Runnable publish=()->{
         Context c=getContext();
         if(c.checkSelfPermission("dev.edgeflow.lsp.pilot.CONTROL")!=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
         String authority=BackendChoice.lsp(c)?"dev.edgeflow.lsp.persistent":"dev.edgeflow.lsp.pilot.persistent";
         if(c.getPackageManager().resolveContentProvider(authority,0)==null)return;
-        String profile=snapshot();
+        final long edit=editGeneration;
         sync.execute(()->{
+            String profile;
+            try{
+                Snapshot data=snapshot();profile=data.profile;
+                if(edit!=editGeneration)return;
+                main.post(()->{if(edit==editGeneration)pendingRevision=data.revision;});
+            }
+            catch(IllegalStateException invalid){
+                android.util.Log.w("CHOConfig","Gesture settings could not be synchronized",invalid);
+                main.post(()->android.widget.Toast.makeText(c,"手势配置无法同步，请减少按应用设置或应用例外",android.widget.Toast.LENGTH_LONG).show());
+                return;
+            }
             // The source pushes while its settings are being edited. ColorOS can deny
             // a background companion's attempt to pull from this provider.
             try{c.getContentResolver().call(Uri.parse("content://"+authority),"sync",profile,null);}
@@ -27,33 +41,32 @@ public final class GestureConfigProvider extends ContentProvider {
         });
     };
     private final SharedPreferences.OnSharedPreferenceChangeListener changes=(p,key)->{
-        if(key==null||included(key)){main.removeCallbacks(publish);main.postDelayed(publish,100);}
+        if(p!=preferences){
+            if(key!=null&&!"layout_v2".equals(key))return;
+            if(!GestureSnapshot.usesFolder(preferences.getAll()))return;
+        }else if(key!=null&&!GestureSnapshot.included(key))return;
+        editGeneration++;pendingRevision=null;main.removeCallbacks(publish);main.postDelayed(publish,100);
     };
-    @Override public boolean onCreate(){preferences=getContext().getSharedPreferences("edgeflow",0);preferences.registerOnSharedPreferenceChangeListener(changes);return true;}
-    private static boolean included(String key){
-        return GestureMapping.isKey(key)||key.matches("(?:extra2?_)?(?:left|right)_(?:enabled|long_enabled|color|(?:landscape_)?handle_.*)")
-            ||key.startsWith("handle_")||key.startsWith("short_angle_")||key.startsWith("long_angle_")
-            ||Arrays.asList("schema","enabled","trigger_dp","long_trigger_dp","long_delay_ms","long_immediate","quick_action_short","quick_action_long","direction_angle_degrees","hide_landscape","landscape_enabled","hide_home","hide_notifications","hide_keyboard","hide_when_keyboard","disabled_apps","excluded_packages","quick_vibration","vibration","haptics","custom_vibration","vibration_duration_ms","vibration_strength").contains(key);
+    @Override public boolean onCreate(){
+        preferences=getContext().getSharedPreferences("edgeflow",0);
+        preferences.registerOnSharedPreferenceChangeListener(changes);
+        getContext().getSharedPreferences("edgeflow_launcher",0).registerOnSharedPreferenceChangeListener(changes);
+        return true;
     }
-    private String snapshot(){
+    private record Snapshot(String profile,String revision){}
+    private Snapshot snapshot(){
         try{
-            JSONObject values=new JSONObject();Map<String,?> all=preferences.getAll();
-            for(String key:new TreeSet<>(all.keySet()))if(included(key)){
-                Object value=all.get(key);if(key.equals("handle_opacity"))value=GestureAppearance.opacityPercent(value);
-                if(value instanceof Set)value=new JSONArray(new TreeSet<>((Set<String>)value));values.put(key,value);
+            String profile;
+            synchronized(AppPrefs.class){
+                profile=GestureSnapshot.current(getContext(),preferences.getAll());
             }
-            if(all.isEmpty())values.put("enabled",false);
-            boolean lsp=BackendChoice.lsp(getContext());values.put("backend_lsp",lsp);
-            String enabled=Settings.Secure.getString(getContext().getContentResolver(),Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            boolean a11y=false;ComponentName own=new ComponentName(getContext(),GestureService.class);
-            if(enabled!=null)for(String item:enabled.split(":"))if(own.equals(ComponentName.unflattenFromString(item)))a11y=true;
-            return new JSONObject().put("version",1).put("accessibility_input",a11y&&!lsp&&GestureHandleConfig.flag(all,"enabled",true)).put("values",values).toString();
-        }catch(JSONException error){throw new IllegalStateException(error);}
+            return new Snapshot(profile,dev.edgeflow.lsp.PersistentState.checkedRevision(profile));
+        }catch(JSONException|IllegalArgumentException error){throw new IllegalStateException(error);}
     }
     @Override public Bundle call(String method,String arg,Bundle extras){
         getContext().enforceCallingOrSelfPermission("dev.edgeflow.permission.READ_GESTURES","Gesture configuration is private");
         if(!"snapshot".equals(method))throw new IllegalArgumentException("Read-only snapshot endpoint");
-        Bundle result=new Bundle();result.putString("profile",snapshot());return result;
+        Bundle result=new Bundle();result.putString("profile",snapshot().profile);return result;
     }
     @Override public Cursor query(Uri uri,String[] projection,String selection,String[] args,String order){throw new UnsupportedOperationException();}
     @Override public String getType(Uri uri){return "application/json";}

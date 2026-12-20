@@ -40,6 +40,7 @@ final class NativeInputSession implements AutoCloseable {
     private ToolRuntime tools;
     private final boolean sharedTools;
     private final TrialChannel trial;private boolean trialContact;private android.os.IBinder trialOwner;
+    private long contactGeneration,trialGeneration;
     private final boolean toolWindowsAvailable;
     private String feedbackError="",lastActionError="";
     private long expiresAt;
@@ -60,7 +61,7 @@ final class NativeInputSession implements AutoCloseable {
         if(!active||mapped==null||!mapped.tracking())return;
         try{
             SystemScene.Focus focus=scene.focus();
-            if(!mappedEligible(focus)||!focus.key().equals(mapped.focus())){mapped.cancel();return;}
+            if(!mappedEligible(focus)||!focus.key().equals(mapped.focus())){cancelMapped();return;}
             advanceMapped(SystemClock.uptimeMillis());
         }catch(ReflectiveOperationException | RuntimeException failure){fail(failure);}
     }
@@ -119,7 +120,7 @@ final class NativeInputSession implements AutoCloseable {
             if(tools!=null)tools.geometryReady();
             if(!persistent)handler.postDelayed(expiry,duration);
             if(mapped!=null)try{
-                feedback=new GestureFeedbackWindows(context,handler,scene,profile,()->active&&eligible()&&!scene.accessibilityInput(),why->{if(mapped.tracking())contactCancel="feedback-"+why;mapped.cancel();handler.removeCallbacks(longCheck);},()->handler.post(()->close("display-changed")));
+                feedback=new GestureFeedbackWindows(context,handler,scene,profile,()->active&&eligible()&&!scene.accessibilityInput(),why->{if(mapped.tracking())contactCancel="feedback-"+why;cancelMapped();},()->handler.post(()->close("display-changed")));
             }catch(ReflectiveOperationException|android.content.pm.PackageManager.NameNotFoundException|RuntimeException|LinkageError unavailable){
                 feedbackError=unavailable.getClass().getSimpleName()+": "+unavailable.getMessage();
             }
@@ -139,6 +140,7 @@ final class NativeInputSession implements AutoCloseable {
         if(cutout!=null)for(Rect area:cutout.getBoundingRects())if(area.contains((int)x,(int)y))return false;
         return true;
     }
+    boolean isActive(){return active;}
     Bundle snapshot() {
         Bundle b=api.capabilities();b.putBoolean("active",active);b.putBoolean("capture",capture);
         b.putInt("width",width);b.putInt("height",height);b.putInt("edge_starts",edgeStarts);
@@ -167,15 +169,36 @@ final class NativeInputSession implements AutoCloseable {
         if(!active||mapped==null)return; // Updates never arm or extend a session.
         if(!profile.enabled()||scene.accessibilityInput()){close("configuration-disabled");return;}
         if(mapped.profile.same(profile))return;
-        NativeVolumeState.finishContact(false);if(mapped.tracking())contactCancel="configuration-update";handler.removeCallbacks(longCheck);mapped.reset();
+        NativeVolumeState.finishContact(false);
+        if(mapped.tracking()){contactCancel="configuration-update";cancelTrial();}
+        handler.removeCallbacks(longCheck);mapped.reset();
         if(tools!=null)tools.close();
         mapped=new MappedGestureSession(profile,scene.area(),density,claimDistance,id->trialContact||supported(id));
         if(feedback!=null)feedback.update(profile);emit();
     }
     void settingsPreview(android.os.IBinder owner,Bundle regions,Bundle colors){if(feedback!=null)feedback.settingsPreview(owner,regions,colors);}
-    void cancelContact(){NativeVolumeState.finishContact(false);if(mapped!=null){if(mapped.tracking())contactCancel="explicit-cancel";mapped.cancel();}handler.removeCallbacks(longCheck);if(feedback!=null)feedback.clear();}
-    private void reportTrial(MappedGestureSession.Trial value){
-        if(trial==null||value==null)return;Bundle b=new Bundle();b.putString("trial_event","result");b.putString("handle",value.handle());b.putInt("kind",value.kind());b.putString("direction",value.direction());b.putString("action",value.action());b.putString("source",value.source());b.putString("reason",value.reason());b.putFloat("distance",value.distance()/density);b.putFloat("short_distance",value.shortDistance()/density);b.putFloat("long_distance",value.longDistance()==Float.MAX_VALUE?Float.MAX_VALUE:value.longDistance()/density);b.putLong("duration",value.duration());b.putLong("elapsed",value.elapsed());b.putFloat("angle",value.angle());trial.send(trialOwner,b);
+    private void cancelMapped(){
+        cancelTrial();NativeVolumeState.finishContact(false);
+        if(tools!=null)tools.cancelGlide();
+        handler.removeCallbacks(longCheck);
+        if(mapped!=null)mapped.cancel();
+    }
+    void cancelContact(){
+        if(mapped!=null&&mapped.tracking())contactCancel="explicit-cancel";
+        cancelMapped();
+        if(feedback!=null)feedback.clear();
+    }
+    private boolean observingTrial(){
+        return trialContact&&trialOwner!=null&&trial!=null&&trial.owner()==trialOwner&&trial.generation()==trialGeneration;
+    }
+    private void cancelTrial(){
+        if(observingTrial())trial.event(trialOwner,"cancel",null);
+        trialOwner=null;
+    }
+    private void reportTrial(MappedGestureSession.Trial value,boolean progress,long now){
+        if(!observingTrial()||value==null)return;
+        trial.sample(trialOwner,value,progress,now,density);
+        if(!progress)trialOwner=null;
     }
     private boolean mappedEligible(SystemScene.Focus focus){
         if(scene.accessibilityInput()){mapped.cancel();handler.removeCallbacks(longCheck);handler.post(()->close("accessibility-input-active"));return false;}
@@ -186,24 +209,32 @@ final class NativeInputSession implements AutoCloseable {
         if(mapped.wantsClaim(now)){
             wouldClaim++;api.claim(monitor);mapped.claim();claims++;
         }
-        if(feedback!=null)feedback.progress(mapped.feedback(),mapped.owned(),trialContact);
+        MappedGestureSession.Feedback frame=feedback==null?null:mapped.feedback();
         MappedGestureSession.Action action=mapped.poll(now);
-        if(trialContact){if(action!=null){reportTrial(mapped.report(action.longer()?2:1,now));if(feedback!=null)feedback.release();}}
+        // A single sample can pass both thresholds. Let the accepted action own its pulse.
+        if(feedback!=null)feedback.progress(frame,mapped.owned(),trialContact||action!=null);
+        if(trialContact){
+            if(action!=null){
+                if(observingTrial())reportTrial(mapped.report(action.longer()?2:1,now),false,now);
+                if(feedback!=null)feedback.release();
+            }else if(observingTrial())reportTrial(mapped.progress(now),true,now);
+        }
         else {
             if(action!=null)NativeVolumeState.finishContact(MappedGestureSession.isVolume(action.id()));
-            performMapped(action);
+            performMapped(action,true,contactGeneration);
         }
-        long delay=mapped.pending(now);
+        long delay=observingTrial()?mapped.trialDelay(now):mapped.pending(now);
         if(active&&delay>0)handler.postDelayed(longCheck,delay);
     }
-    private void performMapped(MappedGestureSession.Action action){
+    private void performMapped(MappedGestureSession.Action action,boolean duringContact,long generation){
+        GestureFeedbackWindows ownerFeedback=generation==contactGeneration?feedback:null;
         if(action==null||!active)return;
         try{
             SystemScene.Focus focus=scene.focus();
-            if(!mappedEligible(focus)||!focus.key().equals(action.focus())){if(feedback!=null)feedback.clear();return;}
+            if(!mappedEligible(focus)||!focus.key().equals(action.focus())){if(ownerFeedback!=null)ownerFeedback.clear();return;}
             lastActionError="";lastAction=action.id();lastHandle=action.handle();lastDirection=action.direction();lastLong=action.longer();
-            if(!supported(action.id())){unsupported++;if(feedback!=null)feedback.release();emit();return;}
-            if(feedback!=null)feedback.action(action.longer());
+            if(!supported(action.id())){unsupported++;if(ownerFeedback!=null)ownerFeedback.release();emit();return;}
+            if(ownerFeedback!=null)ownerFeedback.action(action.longer());
             if(action.id().equals("none"))noops++;
             else if(dev.edgeflow.BackendActions.SCREEN_OFF.equals(action.id())){
                 if(api.trySystemKey(KeyEvent.KEYCODE_SLEEP))actions++;
@@ -258,7 +289,7 @@ final class NativeInputSession implements AutoCloseable {
                     try{return active&&eligible()&&!scene.accessibilityInput();}
                     catch(RuntimeException failure){return false;}
                 });
-                tools.show(action.id(),action.anchor(),completion);
+                tools.show(action.id(),action.anchor(),completion,duringContact);
             }
             else if(action.id().startsWith("app:")){
                 try{MappedActions.execute(context,api,action.id());actions++;}
@@ -304,34 +335,53 @@ final class NativeInputSession implements AutoCloseable {
     private boolean supported(String action){return MappedActions.supported(action,api)||toolWindowsAvailable&&isTool(action);}
     private boolean mappedInput(MotionEvent motion)throws ReflectiveOperationException{
         boolean handled=mapped.owned();int action=motion.getActionMasked();
-        if(api.displayId(motion)!=Display.DEFAULT_DISPLAY){mapped.cancel();handler.removeCallbacks(longCheck);if(feedback!=null)feedback.clear();return handled;}
+        if(api.displayId(motion)!=Display.DEFAULT_DISPLAY){cancelMapped();if(feedback!=null)feedback.clear();return handled;}
         if(action!=MotionEvent.ACTION_DOWN&&!mapped.tracking())return handled;
         contactEvent=action;contactTime=motion.getEventTime();
-        if(action==MotionEvent.ACTION_CANCEL){NativeVolumeState.finishContact(false);contactCancel="system-cancel";if(trialContact&&trial!=null)trial.event(trialOwner,"cancel",null);if(!trialContact&&tools!=null)tools.motion(action,0,0);mapped.reset();handler.removeCallbacks(longCheck);if(feedback!=null)feedback.release();emit();return handled;}
-        if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_POINTER_UP){NativeVolumeState.finishContact(false);contactCancel="multi-touch";if(trialContact&&trial!=null)trial.event(trialOwner,"cancel",null);mapped.cancel();handler.removeCallbacks(longCheck);if(feedback!=null)feedback.release();return handled;}
+        if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_POINTER_UP){
+            contactCancel=action==MotionEvent.ACTION_CANCEL?"system-cancel":"multi-touch";
+            cancelMapped();
+            if(action==MotionEvent.ACTION_CANCEL)mapped.reset();
+            if(feedback!=null)feedback.release();
+            return handled;
+        }
         SystemScene.Focus focus=scene.focus();boolean allowed=mappedEligible(focus);
-        if(!allowed){NativeVolumeState.finishContact(false);if(mapped.tracking())contactCancel="input-scene:"+SystemScene.flags;mapped.cancel();handler.removeCallbacks(longCheck);if(feedback!=null)feedback.clear();return handled;}
+        if(!allowed){if(mapped.tracking())contactCancel="input-scene:"+SystemScene.flags;cancelMapped();if(feedback!=null)feedback.clear();return handled;}
         if(action==MotionEvent.ACTION_DOWN){
-            contactCancel=contactEnd="";
+            if(tools!=null)tools.cancelGlide();
+            contactGeneration++;contactCancel=contactEnd="";
             handler.removeCallbacks(longCheck);
             boolean registered=trial!=null&&trial.active(focus);
             trialContact=focus.trialPage();trialOwner=registered?trial.owner():null;
+            trialGeneration=registered?trial.generation():0;
             // Keep an unregistered trial contact observational through UP, including during recovery.
             if(mapped.begin(motion.getPointerId(0),motion.getRawX(),motion.getRawY(),motion.getEventTime(),trialContact?(registered?trial.application():""):focus.pkg(),focus.key(),
                     motion.getPointerCount()==1&&clearOrigin(motion.getRawX(),motion.getRawY()),trialContact)){
                 edgeStarts++;if(feedback!=null)feedback.begin(mapped.feedback(),focus.key());
-                if(registered)trial.event(trialOwner,"begin",mapped.feedback().handle());
+                if(registered){
+                    trial.event(trialOwner,"begin",mapped.feedback().handle());
+                    reportTrial(mapped.progress(contactTime),true,contactTime);
+                }
             }
             if(NativeVolumeState.tracksOutside())NativeVolumeState.beginContact(motion.getEventTime(),!trialContact&&mapped.canAdjustVolume());
         }else if(action==MotionEvent.ACTION_MOVE){
             mapped.move(motion.getPointerId(0),motion.getPointerCount(),motion.getRawX(),motion.getRawY(),motion.getEventTime(),focus.key(),allowed);
-            if(!mapped.rejection().isEmpty()){contactCancel=mapped.rejection();NativeVolumeState.finishContact(false);}
+            if(!mapped.rejection().isEmpty()){
+                contactCancel=mapped.rejection();
+                if(observingTrial()&&"vertical-intent".equals(contactCancel))reportTrial(mapped.report(0,contactTime),false,contactTime);
+                cancelMapped();
+            }
             advanceMapped(motion.getEventTime());
         }else if(action==MotionEvent.ACTION_UP){
             handler.removeCallbacks(longCheck);
-            if(trialContact){reportTrial(mapped.endTrial(motion.getPointerId(0),motion.getRawX(),motion.getRawY(),motion.getEventTime(),focus.key(),allowed));if(feedback!=null)feedback.release();emit();return handled;}
+            if(trialContact){
+                if(observingTrial())reportTrial(mapped.endTrial(motion.getPointerId(0),motion.getRawX(),motion.getRawY(),contactTime,focus.key(),allowed),false,contactTime);
+                else mapped.reset();
+                if(feedback!=null)feedback.release();emit();return handled;
+            }
             mapped.move(motion.getPointerId(0),motion.getPointerCount(),motion.getRawX(),motion.getRawY(),motion.getEventTime(),focus.key(),allowed);
-            if(feedback!=null)feedback.progress(mapped.feedback(),mapped.owned());
+            if(!mapped.rejection().isEmpty()&&tools!=null)tools.cancelGlide();
+            if(feedback!=null)feedback.progress(mapped.feedback(),mapped.owned(),true);
             MappedGestureSession.Trial diagnostic=mapped.report(0,motion.getEventTime());
             MappedGestureSession.Action result=mapped.end(motion.getPointerId(0),motion.getRawX(),motion.getRawY(),motion.getEventTime(),focus.key(),allowed);
             NativeVolumeState.finishContact(result!=null&&MappedGestureSession.isVolume(result.id()));
@@ -339,12 +389,14 @@ final class NativeInputSession implements AutoCloseable {
             // Finish the original input before injecting a navigation key.
             MappedGestureSession owner=mapped;
             if(feedback!=null)feedback.release();
-            if(result!=null)handler.post(()->{if(mapped==owner)performMapped(result);});emit();
+            long generation=contactGeneration;
+            if(result!=null)handler.post(()->{if(mapped==owner)performMapped(result,false,generation);});emit();
         }
         if(!trialContact&&tools!=null&&(handled||mapped.owned()))tools.motion(action,motion.getRawX(),motion.getRawY());
         return handled||mapped.owned();
     }
-    private void emit(){if(observer!=null)observer.accept(snapshot());}
+    // PersistentRuntime observes session termination. Do not rebuild diagnostics on every gesture.
+    private void emit(){if(observer!=null&&(!sharedTools||!active))observer.accept(snapshot());}
     private void fail(Throwable failure) {
         Throwable cause=failure.getCause()==null?failure:failure.getCause();
         error=cause.getClass().getSimpleName()+": "+String.valueOf(cause.getMessage());

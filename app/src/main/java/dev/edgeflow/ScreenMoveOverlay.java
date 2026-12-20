@@ -102,8 +102,13 @@ public final class ScreenMoveOverlay {
  private void remove(){if(removed)return;removed=true;if(toolMotion!=null)toolMotion.cancel();if(current==this)current=null;main.removeCallbacksAndMessages(null);if(exit!=null){exit.removeAllListeners();exit.cancel();}if(added){try{windows.removeViewImmediate(root);}catch(RuntimeException ignored){}added=false;}if(bitmap!=null){bitmap.recycle();bitmap=null;}}
  private final class Picture extends View {
   final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);float x,y;
+  private final RectF destination=new RectF();
   Picture(Context c){super(c);setContentDescription("屏幕自由移动：拖动平移画面，抬手点击映射位置");setClickable(true);}
-  @Override protected void onDraw(Canvas c){if(bitmap!=null&&!bitmap.isRecycled())c.drawBitmap(bitmap,null,new RectF(offsetX,offsetY,offsetX+screen.x,offsetY+screen.y),paint);}
+  @Override protected void onDraw(Canvas c){
+   if(bitmap==null||bitmap.isRecycled())return;
+   destination.set(offsetX,offsetY,offsetX+screen.x,offsetY+screen.y);
+   c.drawBitmap(bitmap,null,destination,paint);
+  }
   @Override public boolean onTouchEvent(MotionEvent e){if(removed||closing)return true;switch(e.getActionMasked()){case MotionEvent.ACTION_DOWN:if(toolMotion!=null)toolMotion.shown();x=e.getRawX();y=e.getRawY();moved=false;travel=0;return true;case MotionEvent.ACTION_MOVE:translate(e.getRawX()-x,e.getRawY()-y);x=e.getRawX();y=e.getRawY();return true;case MotionEvent.ACTION_UP:finish(e.getRawX(),e.getRawY());performClick();return true;case MotionEvent.ACTION_POINTER_DOWN:case MotionEvent.ACTION_CANCEL:dismiss(false,0,0);return true;default:return true;}}
   @Override public boolean performClick(){return super.performClick();}
  }

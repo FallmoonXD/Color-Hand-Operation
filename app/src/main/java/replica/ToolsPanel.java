@@ -125,7 +125,9 @@ public class ToolsPanel extends android.view.ContextThemeWrapper {
         for(int r=0;r<3;r++){
             LinearLayout line=row();LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(48));lp.topMargin=dp(13);panel.addView(line,lp);
             for(int col=0;col<4;col++){int at=r*4+col;FrameLayout cell=new FrameLayout(this);line.addView(cell,new LinearLayout.LayoutParams(0,-1,1));if(at>=tiles.size())continue;
-                ToolsConfig.Item item=tiles.get(at);ImageView t=new ImageView(this);t.setImageDrawable(ToolsConfig.icon(this,item));t.setScaleType(ImageView.ScaleType.FIT_CENTER);if(item.component()==null)t.setColorFilter(Color.WHITE);else t.setPadding(dp(7),dp(7),dp(7),dp(7));
+                ToolsConfig.Item item=tiles.get(at);ImageView t=new ImageView(this);t.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                if(item.component()==null)t.setColorFilter(Color.WHITE);
+                else{t.setImageDrawable(ToolsConfig.icon(this,item));t.setPadding(dp(7),dp(7),dp(7),dp(7));}
                 toolViews.put(item.key,t);t.setContentDescription(item.label);FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(dp(41),dp(41),Gravity.CENTER);cell.addView(t,p);t.setOnClickListener(v->act(item));t.setOnLongClickListener(v->{Toast.makeText(this,item.label,Toast.LENGTH_SHORT).show();return true;});}
         }
         backdrop.preserve(media,PanelStyle.dp(this,22),0);backdrop.preserve(sun,PanelStyle.dp(this,22),0);backdrop.preserve(light,0,dp(25));
@@ -217,20 +219,23 @@ public class ToolsPanel extends android.view.ContextThemeWrapper {
         refreshVolume();refreshPlayback.run();
         if(autoIcon!=null){boolean on=Settings.System.getInt(getContentResolver(),"screen_brightness_mode",0)==1;autoIcon.setSelected(on);if(!Boolean.valueOf(on).equals(autoIcon.getTag())){autoIcon.setBackground(PanelStyle.toolButton(this,on));autoIcon.setTag(on);}autoIcon.setColorFilter(Color.WHITE);}
 
+        int ringer=audio.getRingerMode();
         boolean accentActions=AppPrefs.get(this).getBoolean(AppPrefs.QUICK_TOOLS_ACTION_ACCENT,false);
         for(ToolsConfig.Item item:tiles){
             ImageView tile=toolViews.get(item.key);if(tile==null)continue;
-            Boolean state=readState(item);boolean on=Boolean.TRUE.equals(state);
+            Boolean state=item.builtin()==1?Boolean.valueOf(ringer!=AudioManager.RINGER_MODE_NORMAL):readState(item);boolean on=Boolean.TRUE.equals(state);
             boolean available=ToolsConfig.available(this,item.builtin());
             boolean highlighted=on||(accentActions&&available&&item.isOneShot());
             tile.setEnabled(available);tile.setAlpha(available?1f:.45f);
             tile.setStateDescription(!available?"此设备不支持":state==null?null:on?"已开启":"已关闭");
-            if(!Boolean.valueOf(highlighted).equals(tile.getTag())){
+            boolean styleChanged=!Boolean.valueOf(highlighted).equals(tile.getTag());
+            if(styleChanged){
                 tile.setBackground(PanelStyle.toolButton(this,highlighted));tile.setTag(highlighted);tile.setElevation(0);
-                if(item.component()==null)tile.setImageDrawable(SystemIcons.tile(this,item.builtin(),on,audio.getRingerMode()));
             }
+            int id=item.builtin();
+            if(id>=0&&(styleChanged||(id==1&&lastRinger!=ringer)))tile.setImageDrawable(SystemIcons.tile(this,id,on,ringer));
         }
-        ImageView sound=toolViews.get("1");int ringer=audio.getRingerMode();if(sound!=null&&lastRinger!=ringer){sound.setImageDrawable(SystemIcons.tile(this,1,ringer!=2,ringer));lastRinger=ringer;}
+        lastRinger=ringer;
     }
     private boolean active(ToolsConfig.Item item){return Boolean.TRUE.equals(readState(item));}
     private Boolean readState(ToolsConfig.Item item){try{switch(item.builtin()){

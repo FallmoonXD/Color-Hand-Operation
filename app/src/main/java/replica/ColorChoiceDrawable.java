@@ -27,6 +27,8 @@ final class ColorChoiceDrawable extends Drawable {
     private ValueAnimator selection;
     private boolean checked,enabled=true,focused;
     private float fill,mark,pulse=1,markPulse=1;
+    private final MotionHandoff fillMotion=new MotionHandoff(),markMotion=new MotionHandoff(),
+            pulseMotion=new MotionHandoff(),tickMotion=new MotionHandoff();
     private int drawableAlpha=255;
     ColorChoiceDrawable(CompoundButton host,boolean radio){
         this.host=host;this.radio=radio;size=Math.round(24*host.getResources().getDisplayMetrics().density);checked=host.isChecked();fill=mark=checked?1:0;pressed=new ColorControlMotion(host,0);
@@ -57,16 +59,21 @@ final class ColorChoiceDrawable extends Drawable {
         return 1.08f-.08f*curve.getInterpolation(ColorControlPhysics.clamp((ms-150)/150));
     }
     private void animateSelection(){
-        if(selection!=null){selection.cancel();selection=null;}float end=checked?1:0;
+        boolean interrupted=selection!=null&&selection.isRunning();
+        if(selection!=null){selection.removeAllUpdateListeners();selection.cancel();selection=null;}float end=checked?1:0;
         if(!enabled||!ColorControlMotion.canAnimate(host)){fill=mark=end;pulse=markPulse=1;invalidateSelf();return;}
         final float fromFill=fill,fromMark=mark,fromPulse=pulse,fromMarkPulse=markPulse;
+        fillMotion.start(fill,fillMotion.velocity(),300,interrupted);
+        markMotion.start(mark,markMotion.velocity(),300,interrupted);
+        pulseMotion.start(pulse,pulseMotion.velocity(),300,interrupted);
+        tickMotion.start(markPulse,tickMotion.velocity(),300,interrupted);
         selection=ValueAnimator.ofFloat(0,300);selection.setDuration(300);selection.setInterpolator(new android.view.animation.LinearInterpolator());
         selection.addUpdateListener(a->{
             float ms=(float)a.getAnimatedValue();
-            fill=fromFill+(end-fromFill)*choiceProgress(radio,checked,true,ms);
-            mark=fromMark+(end-fromMark)*choiceProgress(radio,checked,false,ms);
-            pulse=pulse(radio,checked,false,ms,fromPulse);
-            markPulse=radio?1:pulse(false,checked,true,ms,fromMarkPulse);
+            fill=fillMotion.sample(ms,fromFill+(end-fromFill)*choiceProgress(radio,checked,true,ms),0,1);
+            mark=markMotion.sample(ms,fromMark+(end-fromMark)*choiceProgress(radio,checked,false,ms),0,1);
+            pulse=pulseMotion.sample(ms,pulse(radio,checked,false,ms,fromPulse),0,1.08f);
+            markPulse=radio?1:tickMotion.sample(ms,pulse(false,checked,true,ms,fromMarkPulse),0,1.08f);
             invalidateSelf();
         });selection.start();
     }

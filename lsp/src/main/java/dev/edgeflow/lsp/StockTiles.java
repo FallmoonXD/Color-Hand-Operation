@@ -42,7 +42,7 @@ final class StockTiles {
     }
 
     static void install(ModuleEntry module, ClassLoader loader) throws ReflectiveOperationException {
-        if(!BackendIdentity.PKR110_BUILD.equals(Build.FINGERPRINT))return;
+        if(!BackendIdentity.verifiedFirmware(Build.FINGERPRINT))return;
         Class<?> adapter=Class.forName("com.android.systemui.qs.QSHostAdapter",false,loader);
         Class<?> api=Class.forName("com.android.systemui.qs.QSHost",false,loader);
         Class<?> tile=Class.forName("com.android.systemui.plugins.qs.QSTile",false,loader);

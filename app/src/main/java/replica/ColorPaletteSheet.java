@@ -23,15 +23,15 @@ public final class ColorPaletteSheet implements AutoCloseable {
     private final ColorPaletteState state;
     private final Listener listener;
     private ColorActionSheet sheet;
-    private LinearLayout body,tabs;
-    private TextView gridTab,ringTab,opacityTitle,cancel,confirm;
+    private LinearLayout body;
+    private TextView opacityTitle,cancel,confirm;
     private EditText hex;
     private ColorPalettePicker picker;
     private OpacitySlider opacity;
     private Swatch swatch;
     private ColorOsTheme.Subscription theme;
     private Runnable onDismiss;
-    private boolean updating,gridMode,settled,shown;
+    private boolean updating,settled,shown;
 
     public ColorPaletteSheet(Activity owner,int argb,int opacityPercent,Listener listener){if(owner==null||listener==null)throw new IllegalArgumentException("Activity and listener required");this.owner=owner;this.listener=listener;state=new ColorPaletteState(argb,opacityPercent);}
     public ColorPaletteSheet setOnDismissListener(Runnable callback){if(shown)throw new IllegalStateException("Set listener before show");onDismiss=callback;return this;}
@@ -61,8 +61,8 @@ public final class ColorPaletteSheet implements AutoCloseable {
         body=new LinearLayout(owner);body.setOrientation(LinearLayout.VERTICAL);
         ColorSettingsScrollView scroll=new ColorSettingsScrollView(owner);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);
         LinearLayout controls=new LinearLayout(owner);controls.setOrientation(LinearLayout.VERTICAL);controls.setPadding(dp(20),dp(4),dp(20),dp(8));scroll.addView(controls,new ScrollView.LayoutParams(-1,-2));body.addView(scroll,new LinearLayout.LayoutParams(-1,-2,1));
-        tabs=new LinearLayout(owner);tabs.setGravity(Gravity.CENTER);tabs.setPadding(dp(4),dp(4),dp(4),dp(4));controls.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
-        gridTab=tab("网格",true);ringTab=tab("色环",false);tabs.addView(gridTab,new LinearLayout.LayoutParams(0,-2,1));LinearLayout.LayoutParams rt=new LinearLayout.LayoutParams(0,-2,1);rt.leftMargin=dp(8);tabs.addView(ringTab,rt);
+        ColorPhaseTabs tabs=new ColorPhaseTabs(owner,"网格","色环",true,ring->picker.setGrid(!ring));
+        controls.addView(tabs,new LinearLayout.LayoutParams(-1,-2));
         picker=new ColorPalettePicker(owner,state,()->update(true,false));controls.addView(picker,new LinearLayout.LayoutParams(-1,-2));
         opacityTitle=label("",14,400);opacityTitle.setPadding(0,dp(8),0,0);controls.addView(opacityTitle);
         opacity=new OpacitySlider(owner);opacity.setMax(100);opacity.setProgress(state.opacity());opacity.setContentDescription("透明度级别");controls.addView(opacity,new LinearLayout.LayoutParams(-1,dp(48)));
@@ -79,7 +79,6 @@ public final class ColorPaletteSheet implements AutoCloseable {
         update(false,false);refreshTheme();
     }
     private TextView label(String text,int size,int weight){TextView label=new TextView(owner);label.setText(text);label.setTextSize(size);label.setTextColor(ColorOsTheme.text(owner));label.setTypeface(ColorOsTheme.typeface(owner,weight));label.setIncludeFontPadding(false);return label;}
-    private TextView tab(String title,boolean grid){TextView tab=label(title,14,500);tab.setGravity(Gravity.CENTER);tab.setMinHeight(dp(44));tab.setPadding(dp(12),dp(10),dp(12),dp(10));tab.setFocusable(true);tab.setOnClickListener(v->{gridMode=grid;picker.setGrid(grid);refreshTheme();});return tab;}
     private TextView button(String title,Runnable action){TextView button=label(title,16,500);button.setGravity(Gravity.CENTER);button.setMinHeight(dp(48));button.setPadding(dp(12),dp(12),dp(12),dp(12));button.setFocusable(true);button.setOnClickListener(v->action.run());return button;}
     private void update(boolean notify,boolean editingHex){
         if(updating)return;updating=true;
@@ -89,18 +88,32 @@ public final class ColorPaletteSheet implements AutoCloseable {
     private void setConfirmEnabled(boolean enabled){if(confirm!=null){confirm.setEnabled(enabled);confirm.setAlpha(enabled?1:.4f);}}
     private void refreshTheme(){
         if(body==null)return;int normal=ColorOsTheme.text(owner),accent=ColorOsTheme.accent(owner);
-        tabs.setBackground(PanelStyle.shape(owner,ColorOsTheme.fill(owner),24));
-        for(TextView tab:new TextView[]{gridTab,ringTab}){boolean selected=(tab==gridTab)==gridMode;tab.setSelected(selected);tab.setStateDescription(selected?"已选择":"");tab.setTextColor(selected?accent:normal);tab.setTypeface(ColorOsTheme.typeface(owner,selected?600:400));tab.setBackground(ColorDialogBuilder.touchBackground(owner,selected?ColorOsTheme.popup(owner):Color.TRANSPARENT,20));}
         opacityTitle.setTextColor(normal);opacityTitle.setTypeface(ColorOsTheme.typeface(owner,400));ColorDialogBuilder.styleInput(hex);
         cancel.setTextColor(ColorOsTheme.text(owner));cancel.setBackground(ColorDialogBuilder.touchBackground(owner,ColorOsTheme.fill(owner),24));confirm.setTextColor(Color.WHITE);confirm.setBackground(ColorDialogBuilder.touchBackground(owner,accent,24));cancel.setTypeface(ColorOsTheme.typeface(owner,500));confirm.setTypeface(ColorOsTheme.typeface(owner,500));picker.invalidate();opacity.invalidate();swatch.invalidate();
     }
     private int dp(float n){return Math.round(n*owner.getResources().getDisplayMetrics().density);}
-    private void checker(Canvas canvas,RectF rect,float radius,Paint paint){int save=canvas.save();Path mask=new Path();mask.addRoundRect(rect,radius,radius,Path.Direction.CW);canvas.clipPath(mask);float tile=dp(6);for(int y=0;y<Math.ceil(rect.height()/tile);y++)for(int x=0;x<Math.ceil(rect.width()/tile);x++){paint.setShader(null);paint.setColor(((x+y)&1)==0?(ColorOsTheme.dark(owner)?0xff555555:0xffffffff):(ColorOsTheme.dark(owner)?0xff333333:0xffdddddd));canvas.drawRect(rect.left+x*tile,rect.top+y*tile,Math.min(rect.right,rect.left+(x+1)*tile),Math.min(rect.bottom,rect.top+(y+1)*tile),paint);}canvas.restoreToCount(save);}
-    private final class Swatch extends View {final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);Swatch(Context c){super(c);setForceDarkAllowed(false);}protected void onDraw(Canvas canvas){RectF bounds=new RectF(0,0,getWidth(),getHeight());checker(canvas,bounds,dp(14),paint);paint.setColor(state.effectiveColor());canvas.drawRoundRect(bounds,dp(14),dp(14),paint);paint.setColor(ColorOsTheme.dark(owner)?0x50ffffff:0x20000000);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(.7f));bounds.inset(dp(.4f),dp(.4f));canvas.drawRoundRect(bounds,dp(14),dp(14),paint);paint.setStyle(Paint.Style.FILL);}}
+    private final Path mask=new Path();
+    private void checker(Canvas canvas,RectF rect,float radius,Paint paint){
+        int save=canvas.save();mask.rewind();mask.addRoundRect(rect,radius,radius,Path.Direction.CW);canvas.clipPath(mask);
+        int tile=Math.max(1,dp(6));boolean dark=ColorOsTheme.dark(owner);
+        paint.setShader(null);paint.setColor(dark?0xff555555:0xffffffff);canvas.drawRect(rect,paint);
+        paint.setColor(dark?0xff333333:0xffdddddd);
+        for(int y=0;y*tile<rect.height();y++)for(int x=1-(y&1);x*tile<rect.width();x+=2)
+            canvas.drawRect(rect.left+x*tile,rect.top+y*tile,rect.left+(x+1)*tile,rect.top+(y+1)*tile,paint);
+        canvas.restoreToCount(save);
+    }
+    private final class Swatch extends View {final RectF bounds=new RectF();final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);Swatch(Context c){super(c);setForceDarkAllowed(false);}protected void onDraw(Canvas canvas){bounds.set(0,0,getWidth(),getHeight());checker(canvas,bounds,dp(14),paint);paint.setColor(state.effectiveColor());canvas.drawRoundRect(bounds,dp(14),dp(14),paint);paint.setColor(ColorOsTheme.dark(owner)?0x50ffffff:0x20000000);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(.7f));bounds.inset(dp(.4f),dp(.4f));canvas.drawRoundRect(bounds,dp(14),dp(14),paint);paint.setStyle(Paint.Style.FILL);}}
     private final class OpacitySlider extends SeekBar {
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);boolean cancelled;
+        final RectF track=new RectF();
+        LinearGradient gradient;int gradientColor;float gradientStart,gradientEnd;
         OpacitySlider(Context c){super(c);setProgressDrawable(new ColorDrawable(0));setThumb(new ColorDrawable(0));setBackground(null);setSplitTrack(false);setThumbOffset(0);setPadding(dp(10),0,dp(10),0);setForceDarkAllowed(false);}
-        @Override protected synchronized void onDraw(Canvas canvas){float left=getPaddingLeft(),right=Math.max(left+1,getWidth()-getPaddingRight()),cy=getHeight()/2f;RectF track=new RectF(left-dp(10),cy-dp(10),right+dp(10),cy+dp(10));checker(canvas,track,dp(10),paint);boolean rtl=getLayoutDirection()==LAYOUT_DIRECTION_RTL;paint.setShader(new LinearGradient(rtl?right:left,cy,rtl?left:right,cy,state.color()&0xffffff,state.color(),Shader.TileMode.CLAMP));canvas.drawRoundRect(track,dp(10),dp(10),paint);paint.setShader(null);float p=getProgress()/100f,x=left+(right-left)*(rtl?1-p:p);paint.setColor(Color.WHITE);canvas.drawCircle(x,cy,dp(7),paint);paint.setColor(0x30000000);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(.7f));canvas.drawCircle(x,cy,dp(7),paint);paint.setStyle(Paint.Style.FILL);if(isFocused()){paint.setColor(ColorOsTheme.accent(owner));paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(1));canvas.drawRoundRect(track,dp(10),dp(10),paint);paint.setStyle(Paint.Style.FILL);}}
+        @Override protected synchronized void onDraw(Canvas canvas){float left=getPaddingLeft(),right=Math.max(left+1,getWidth()-getPaddingRight()),cy=getHeight()/2f;track.set(left-dp(10),cy-dp(10),right+dp(10),cy+dp(10));checker(canvas,track,dp(10),paint);boolean rtl=getLayoutDirection()==LAYOUT_DIRECTION_RTL;float start=rtl?right:left,end=rtl?left:right;
+            if(gradient==null||gradientStart!=start||gradientEnd!=end||gradientColor!=state.color()){
+                gradientStart=start;gradientEnd=end;gradientColor=state.color();
+                gradient=new LinearGradient(start,0,end,0,gradientColor&0xffffff,gradientColor,Shader.TileMode.CLAMP);
+            }
+            paint.setShader(gradient);canvas.drawRoundRect(track,dp(10),dp(10),paint);paint.setShader(null);float p=getProgress()/100f,x=left+(right-left)*(rtl?1-p:p);paint.setColor(Color.WHITE);canvas.drawCircle(x,cy,dp(7),paint);paint.setColor(0x30000000);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(.7f));canvas.drawCircle(x,cy,dp(7),paint);paint.setStyle(Paint.Style.FILL);if(isFocused()){paint.setColor(ColorOsTheme.accent(owner));paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(1));canvas.drawRoundRect(track,dp(10),dp(10),paint);paint.setStyle(Paint.Style.FILL);}}
         @Override public boolean onTouchEvent(MotionEvent e){if(e.getActionMasked()==MotionEvent.ACTION_DOWN)cancelled=false;if(e.getActionMasked()==MotionEvent.ACTION_CANCEL)cancelled=true;return super.onTouchEvent(e);}
     }
 }

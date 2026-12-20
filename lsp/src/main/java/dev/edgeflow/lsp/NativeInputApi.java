@@ -73,7 +73,10 @@ final class NativeInputApi {
         b.putBoolean(dev.edgeflow.BackendActions.MAGNIFICATION_AVAILABLE,actions.magnification());
         b.putBoolean(dev.edgeflow.BackendActions.IME_PICKER_AVAILABLE,actions.imePicker());
         b.putBoolean(dev.edgeflow.BackendActions.ONE_HANDED_AVAILABLE,actions.oneHanded());
-        b.putStringArrayList(dev.edgeflow.BackendActions.SYSTEM_CONTROLS_AVAILABLE,new java.util.ArrayList<>(actions.controls()));
+        // The tile host may finish starting after the input session, or be edited while it runs.
+        b.putStringArrayList(dev.edgeflow.BackendActions.SYSTEM_CONTROLS_AVAILABLE,new java.util.ArrayList<>(systemActions.available()));
+        b.putBoolean(dev.edgeflow.BackendActions.FIRMWARE_VERIFIED,BackendIdentity.verifiedFirmware(android.os.Build.FINGERPRINT));
+        b.putBoolean(dev.edgeflow.BackendActions.VOLUME_CONTINUITY,NativeVolumeState.supportsContinuity());
         b.putInt("uid",android.os.Process.myUid());
         b.putInt("pid",android.os.Process.myPid());
         b.putBoolean("monitor_permission",allowed("android.permission.MONITOR_INPUT"));

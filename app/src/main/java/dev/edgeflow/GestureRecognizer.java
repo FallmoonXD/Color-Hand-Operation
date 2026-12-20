@@ -54,6 +54,8 @@ public final class GestureRecognizer {
     public long pendingLongDelay(long now){return !running||fired||quickShort||!quickLong||!longDistanceReached?-1:immediateLong?0:Math.max(0,longDelay-Math.max(0L,now-downTime));}
     public boolean isLongDistanceReached(){return longDistanceReached;}
     public int direction(){return direction;}
+    public float startX(){return sx;}
+    public float startY(){return sy;}
     public float[] anchor(){return new float[]{sx,sy,x,y};}
     public float inward(){return Math.max(0,(x-sx)*(left?1:-1));}
     public float vertical(){return y-sy;}

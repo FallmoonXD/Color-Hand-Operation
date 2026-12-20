@@ -9,6 +9,15 @@ final class GestureProfile {
     final boolean accessibilityInput;
     final String revision;
     GestureProfile(Map<String,?> values,boolean a11y){this.values=Collections.unmodifiableMap(new HashMap<>(values));accessibilityInput=a11y;revision=Integer.toHexString(this.values.hashCode())+":"+a11y;}
+    /** Recomputed only when profile, density or the safe display area changes. */
+    int[][] handleBounds(float density,GestureHandleConfig.Area area){
+        int[][] bounds=new int[GestureHandleConfig.IDS.length][];
+        for(int i=0;i<bounds.length;i++){
+            String id=GestureHandleConfig.IDS[i];
+            if(flag(id+"_enabled",!GestureHandleConfig.isExtra(id)))bounds[i]=GestureHandleConfig.bounds(id,values,density,area);
+        }
+        return bounds;
+    }
     static GestureProfile parse(String raw)throws JSONException{
         if(raw==null||raw.length()>131072)throw new IllegalArgumentException("Invalid snapshot size");
         JSONObject root=new JSONObject(raw);if(root.getInt("version")!=1)throw new IllegalArgumentException("Snapshot version");

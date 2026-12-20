@@ -24,6 +24,24 @@ final class TrialChannel {
     String application(){return application==null?"":application;}
     void stop(IBinder token){if(token==owner)clear();}
     void clear(){if(owner!=null&&death!=null)owner.unlinkToDeath(death,0);owner=null;reply=null;death=null;focus=null;application=null;}
-    void send(IBinder token,Bundle data){if(token!=null&&token==owner&&reply!=null)reply.send(0,data);}
+    void send(IBinder token,Bundle data){
+        if(token==null||token!=owner||reply==null)return;
+        data.putLong("trial_generation",generation);
+        reply.send(0,data);
+    }
+    void sample(IBinder token,MappedGestureSession.Trial value,boolean progress,long now,float density){
+        if(token==null||token!=owner||value==null)return;
+        Bundle b=new Bundle();
+        b.putString("trial_event",progress?"progress":"result");
+        b.putString("handle",value.handle());b.putInt("kind",value.kind());b.putString("direction",value.direction());
+        if(!progress){
+            b.putString("action",value.action());b.putString("source",value.source());b.putString("reason",value.reason());
+        }
+        b.putFloat("distance",value.distance()/density);b.putFloat("short_distance",value.shortDistance()/density);
+        b.putFloat("long_distance",value.longDistance()==Float.MAX_VALUE?Float.MAX_VALUE:value.longDistance()/density);
+        b.putLong("duration",value.duration());b.putLong("elapsed",value.elapsed());b.putFloat("angle",value.angle());
+        b.putBoolean("short_ready",value.shortReady());b.putBoolean("long_reached",value.longReached());b.putLong("sample_time",now);
+        send(token,b);
+    }
     void event(IBinder token,String event,String handle){Bundle data=new Bundle();data.putString("trial_event",event);data.putString("handle",handle);send(token,data);}
 }

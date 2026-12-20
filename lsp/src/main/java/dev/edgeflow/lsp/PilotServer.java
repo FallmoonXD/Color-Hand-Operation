@@ -90,13 +90,17 @@ final class PilotServer {
                 error=failure.toString();
                 if(CONFIG_CHANGED.equals(request.getAction())&&session!=null)session.close("invalid-configuration");
             }
+            Bundle state=runtimeStatus();
             Bundle result;
-            try{result=session==null?new NativeInputApi(context).capabilities():session.snapshot();}
+            try{
+                if(state.getBoolean("persistent_requested")&&state.containsKey(dev.edgeflow.BackendActions.FIRMWARE_VERIFIED))
+                    result=new Bundle();
+                else result=session==null?new NativeInputApi(context).capabilities():session.snapshot();
+            }
             catch(ReflectiveOperationException | RuntimeException | LinkageError failure){result=new Bundle();error=failure.toString();}
             result.putBoolean("connected",true);
             result.putString("module_package",BackendIdentity.module());result.putString("module_source",BackendIdentity.source());
             try{result.putBoolean("framework_ready",ToolWindowLease.activeCount()>=0);}catch(Exception unavailable){result.putBoolean("framework_ready",false);}
-            Bundle state=runtimeStatus();
             if(state.getBoolean("persistent_requested"))result.putAll(state);else{
                 for(String key:new String[]{"persistent_available","persistent_requested","source_checked"})result.putBoolean(key,state.getBoolean(key));
                 result.putString("persistent_state",state.getString("persistent_state"));result.putString("persistent_error",state.getString("persistent_error"));
@@ -131,6 +135,8 @@ final class PilotServer {
             result.put("connected",instance!=null);result.put("uptime",android.os.SystemClock.uptimeMillis());
             if(instance!=null){
                 Context c=instance.context;Bundle status=instance.runtimeStatus();
+                result.put(dev.edgeflow.BackendActions.FIRMWARE_VERIFIED, status.get(dev.edgeflow.BackendActions.FIRMWARE_VERIFIED));
+                result.put(dev.edgeflow.BackendActions.VOLUME_CONTINUITY, status.get(dev.edgeflow.BackendActions.VOLUME_CONTINUITY));
                 for(String key:new String[]{"active","reason","error","persistent_requested","persistent_state","persistent_error","source_checked","session_starts","previous_session_reason","lifecycle_event","actions","claims","edge_starts",dev.edgeflow.BackendActions.POWER_MENU_AVAILABLE,dev.edgeflow.BackendActions.SPLIT_SCREEN_AVAILABLE,dev.edgeflow.BackendActions.SCROLL_AVAILABLE,dev.edgeflow.BackendActions.MAGNIFICATION_AVAILABLE,dev.edgeflow.BackendActions.IME_PICKER_AVAILABLE,dev.edgeflow.BackendActions.ONE_HANDED_AVAILABLE,dev.edgeflow.BackendActions.SYSTEM_CONTROLS_AVAILABLE,"rejected_actions","last_action_error","trial_generation","feedback_error","tool_windows_available","contact_end","contact_cancel","contact_event","contact_time"})result.put(key,status.get(key));
                 result.put("interactive",c.getSystemService(android.os.PowerManager.class).isInteractive());
                 result.put("locked",c.getSystemService(android.app.KeyguardManager.class).isKeyguardLocked());

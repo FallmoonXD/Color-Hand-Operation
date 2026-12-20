@@ -27,7 +27,7 @@ JDK 21 + 仓库自带 Gradle wrapper；SDK 配置和普通构建命令见[首页
 
 `tools/deploy.py` 用于开发设备：覆盖安装调试包并配置相机、蓝牙、小组件绑定等开发权限。模块加载状态在「权限与运行」查看。只有一台已授权设备时自动选择；多台设备时先设置 `EDGEFLOW_SERIAL`。旧视觉测试版迁移需要显式传入 `--migrate-visualtest`。
 
-验证脚本放在 `validation/`，各目录有运行入口。手机 UI 树用独立 probe 读取，避免普通 `uiautomator dump` 干扰正在运行的无障碍服务。涉及实机 UI 时先临时保持亮屏，结束后恢复超时并息屏。
+验证脚本放在 `validation/`，各目录有运行入口。0.5.x 使用 LSPosed。在主包验收前先核对作用域、当前 APK 和 SystemUI 实际加载的模块，再检查正常解锁后的第一划。独立测试进程可以[对照安装包的页面和动效](coloros17-motion.md#复测)，不会替代主包的手势联调。实机测试前记录亮度、超时和充电保持唤醒设置，结束后恢复原值并确认手机已息屏。
 
 发布打包使用 `tools/package_release.py`。先从预定发布提交构建并验收 release APK，在干净工作树运行脚本。它核对公开证书和 APK 提交号，从即将分发的源码 ZIP 临时重建，再比较 APK 内各文件的内容与压缩方式。源码 ZIP 缺少 Git 元数据，因此提交号从待分发 APK 单独读取。校验通过后，`dist/` 收录实机验收过的原 APK、源码 ZIP 和校验和。可用 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT` 指定 SDK。
 

@@ -45,11 +45,16 @@ public final class LspToolHostService extends Service implements replica.Overlay
             if(reply!=null)reply.writeNoException();return true;
         }
     };
-    @Override public void onCreate(){super.onCreate();instance=this;}
+    private replica.ColorOsTheme.Subscription materialPolicy;
+    @Override public void onCreate(){
+        super.onCreate();instance=this;
+        // Even with no panel open, stop keeping the native helper warm when blur is disabled.
+        materialPolicy=replica.ColorOsTheme.observe(this,LspToolHostService::prepareMaterials);
+    }
     public static void prepareMaterials(){LspToolHostService service=instance;if(service!=null)replica.ColorOsSurface.keepWarm(service,service.bound&&RootAccess.previouslyGranted(service));}
     @Override public IBinder onBind(Intent intent){bound=true;prepareMaterials();return endpoint;}
     @Override public boolean onUnbind(Intent intent){bound=false;prepareMaterials();clear();return false;}
-    @Override public void onDestroy(){bound=false;prepareMaterials();if(instance==this)instance=null;clear();actions.shutdownNow();super.onDestroy();}
+    @Override public void onDestroy(){bound=false;if(materialPolicy!=null){materialPolicy.close();materialPolicy=null;}prepareMaterials();if(instance==this)instance=null;clear();actions.shutdownNow();super.onDestroy();}
     @Override public void onConfigurationChanged(android.content.res.Configuration config){super.onConfigurationChanged(config);if(token!=null)reconfigure();}
     private void reconfigure(){
         cancelTouch();ToolsOverlay.dismissAll();WidgetOverlay.dismissForDisplayChange();replica.VolumeOverlay.dismissAll();ActionExecutor.release(this);RecentTaskList.release(this);

@@ -24,6 +24,28 @@ final class GestureMapping {
     static String resolve(SharedPreferences prefs,String pkg,String handle,String direction,boolean longer){
         return GestureHandleConfig.resolveAction(prefs.getAll(),validPackage(pkg)?pkg:"",handle,direction,longer);
     }
+    static TreeSet<String> bindings(SharedPreferences prefs,String action){
+        TreeSet<String> keys=new TreeSet<>();
+        for(var entry:prefs.getAll().entrySet())
+            if(action.equals(entry.getValue())&&isKey(entry.getKey()))keys.add(entry.getKey());
+        return keys;
+    }
+    static String handleTitle(String id){
+        String side=GestureHandleConfig.isLeft(id)?"左侧触钮":"右侧触钮";
+        return side+(id.startsWith("extra2_")?" 3":id.startsWith("extra_")?" 2":"");
+    }
+    static String describe(String key){
+        String slot=key.substring(key.lastIndexOf('/')+1);
+        int last=slot.lastIndexOf('_'),direction=slot.lastIndexOf('_',last-1);
+        String handle=slot.substring(7,direction);
+        String angle=switch(slot.substring(direction+1,last)){
+            case "up"->"上斜";
+            case "down"->"下斜";
+            default->"直线";
+        };
+        String pkg=packageOf(key);
+        return handleTitle(handle)+" · "+angle+(slot.endsWith("_long")?"长滑":"短滑")+(pkg==null?"":" · "+pkg);
+    }
     static String global(SharedPreferences prefs,String slot){
         int last=slot.lastIndexOf('_'),direction=slot.lastIndexOf('_',last-1);
         return resolve(prefs,null,slot.substring(7,direction),slot.substring(direction+1,last),slot.endsWith("_long"));

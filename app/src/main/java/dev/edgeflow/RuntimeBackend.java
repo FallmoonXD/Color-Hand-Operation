@@ -34,6 +34,33 @@ public final class RuntimeBackend {
             };
         }
         public boolean ready(){return connected&&framework&&current&&raw.getBoolean("persistent_available");}
+        boolean limited(){
+            return ready()&&raw.containsKey(BackendActions.FIRMWARE_VERIFIED)
+                    &&(!raw.getBoolean(BackendActions.FIRMWARE_VERIFIED)
+                    ||!raw.getBoolean(BackendActions.VOLUME_CONTINUITY)
+                    ||!raw.getBoolean(BackendActions.SPLIT_SCREEN_AVAILABLE)
+                    ||!raw.getBoolean(BackendActions.MAGNIFICATION_AVAILABLE)
+                    ||!raw.getBoolean(BackendActions.POWER_MENU_AVAILABLE)
+                    ||!raw.getBoolean(BackendActions.SCROLL_AVAILABLE));
+        }
+        String compatibility(){
+            if(!ready()||!raw.containsKey(BackendActions.FIRMWARE_VERIFIED))return "";
+            var capabilities=actions();
+            var unavailable=new java.util.ArrayList<String>();
+            var fallback=new java.util.ArrayList<String>();
+            for(String id:ActionCatalog.orderedIds()){
+                if(BackendActions.requiresProbe(id)&&!capabilities.supported(id))
+                    unavailable.add(ActionExecutor.title(id));
+                if((BackendActions.isSystemControl(id)||BackendActions.IME_PICKER.equals(id)||BackendActions.ONE_HANDED.equals(id))
+                        &&!capabilities.nativeAction(id))fallback.add(ActionExecutor.title(id));
+            }
+            var lines=new java.util.ArrayList<String>();
+            if(!raw.getBoolean(BackendActions.FIRMWARE_VERIFIED))lines.add("当前系统版本尚未适配，部分动作受限。");
+            if(!unavailable.isEmpty())lines.add("暂不可用的动作有"+String.join("、",unavailable)+"。");
+            if(!fallback.isEmpty())lines.add(String.join("、",fallback)+"将通过 CHO 的兼容方式执行。");
+            if(!raw.getBoolean(BackendActions.VOLUME_CONTINUITY))lines.add("连续调节音量时，音量条可能重新出现。");
+            return String.join("\n",lines);
+        }
     }
     public static Status status(){return last;}
     public static boolean starting(){return changing.get();}
@@ -58,12 +85,20 @@ public final class RuntimeBackend {
     private static void deliver(Status state,Consumer<Status> completion){last=state;main.post(()->completion.accept(state));}
     public static void request(Context c,String operation,Bundle extras,Consumer<Bundle> completion){
         AtomicBoolean done=new AtomicBoolean();
-        ResultReceiver callback=new ResultReceiver(main){protected void onReceiveResult(int code,Bundle value){if(done.compareAndSet(false,true))completion.accept(value==null?new Bundle():value);}};
+        Runnable timeout=()->{if(done.compareAndSet(false,true))completion.accept(new Bundle());};
+        ResultReceiver callback=new ResultReceiver(main){
+            protected void onReceiveResult(int code,Bundle value){
+                if(!done.compareAndSet(false,true))return;
+                main.removeCallbacks(timeout);
+                completion.accept(value==null?new Bundle():value);
+            }
+        };
         Parcel parcel=Parcel.obtain();try{callback.writeToParcel(parcel,0);parcel.setDataPosition(0);callback=ResultReceiver.CREATOR.createFromParcel(parcel);}finally{parcel.recycle();}
         Intent intent=new Intent("dev.edgeflow.lsp.pilot.CONTROL_REQUEST").setPackage("com.android.systemui").putExtra("module_package",c.getPackageName()).putExtra("operation",operation).putExtra("reply",callback);
-        if(extras!=null)intent.putExtras(extras);c.sendBroadcast(intent);
-        // Tool creation has its own 3.5 s attachment deadline, including a cold app host.
-        main.postDelayed(()->{if(done.compareAndSet(false,true))completion.accept(new Bundle());},operation.equals("preview")?4500:2000);
+        if(extras!=null)intent.putExtras(extras);
+        // Arm before sending, including when a worker sends this request and the main thread replies immediately.
+        main.postDelayed(timeout,operation.equals("preview")?4500:2000);
+        try{c.sendBroadcast(intent);}catch(RuntimeException failure){main.removeCallbacks(timeout);throw failure;}
     }
     public static void signal(Context c,String operation,Bundle extras){Intent intent=new Intent("dev.edgeflow.lsp.pilot.CONTROL_REQUEST").setPackage("com.android.systemui").putExtra("module_package",c.getPackageName()).putExtra("operation",operation);if(extras!=null)intent.putExtras(extras);c.sendBroadcast(intent);}
     public static void preview(Context c,String action,float[] anchor,Consumer<String> completion){

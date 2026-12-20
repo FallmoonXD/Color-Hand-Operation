@@ -194,9 +194,54 @@ public final class QuickLauncherOverlay {
   menu(source,label(key),choices.toArray(new String[0]),choices.size()-1,n->{int at=target.indexOf(key);if(at<0)return;
    if(n==4){if(key.startsWith("folder:"))nameFolder(key.substring(7));else moveToFolder(key,target);return;}
    if(n==5&&inFolder){target.remove(key);if(!layout.items.contains(key))layout.items.add(key);changed();return;}
-   if(n>=5&&key.startsWith("folder:")){String id=key.substring(7);showDialog(builder("删除文件夹？").setLauncherConfirmation().setMessage("文件夹内的快捷入口也将移除，应用不会被卸载。").setPositiveButton("删除",(d,which)->{if(closed)return;layout.items.remove(key);layout.folders.remove(id);changed();}).setNegativeButton("取消",null).create());return;}
+   if(n>=5&&key.startsWith("folder:")){confirmFolderRemoval(key);return;}
    target.remove(at);if(n==0)target.add(Math.max(0,at-1),key);if(n==1)target.add(Math.min(target.size(),at+1),key);if(n==2)target.add(0,key);if(n==3)target.add(key);changed();
   });
+ }
+ private void confirmFolderRemoval(String key){
+  Set<String> bindings=GestureMapping.bindings(AppPrefs.get(service),key);
+  StringBuilder message=new StringBuilder("文件夹内的快捷入口也将移除，应用会保留。");
+  var confirmation=builder("删除文件夹？").setLauncherConfirmation();
+  if(!bindings.isEmpty()){
+   message.append("\n\n以下 ").append(bindings.size()).append(" 个手势将停用，可先改绑到其他入口。");
+   for(String binding:bindings)message.append('\n').append(GestureMapping.describe(binding));
+   confirmation.setNeutralButton("改绑后删除",(dialog,which)->chooseReplacement(key,bindings));
+  }
+  showDialog(confirmation.setMessage(message)
+    .setPositiveButton("删除",(dialog,which)->removeFolder(key,bindings,null))
+    .setNegativeButton("取消",null).create());
+ }
+ private void chooseReplacement(String key,Set<String> bindings){
+  if(closed)return;
+  ArrayList<String> targets=new ArrayList<>(List.of("quick_launcher"));
+  ArrayList<String> names=new ArrayList<>(List.of("快速启动首页"));
+  for(var entry:layout.folders.entrySet()){
+   String id="folder:"+entry.getKey();
+   if(key.equals(id))continue;
+   targets.add(id);names.add("文件夹 · "+entry.getValue().name);
+  }
+  showDialog(builder("改绑手势并删除文件夹").setItems(names.toArray(new String[0]),
+    (dialog,which)->removeFolder(key,bindings,targets.get(which))).setNegativeButton("取消",null).create());
+ }
+ private void removeFolder(String key,Set<String> bindings,String replacement){
+  if(closed||!layout.items.contains(key))return;
+  SharedPreferences gestures=AppPrefs.get(service);
+  synchronized(AppPrefs.class){
+   if(!GestureMapping.bindings(gestures,key).equals(bindings)){
+    Toast.makeText(service,"手势绑定已变化，请重新确认",Toast.LENGTH_SHORT).show();
+    return;
+   }
+   if(replacement!=null){
+    Map<String,Object> updated=new HashMap<>(gestures.getAll());
+    SharedPreferences.Editor edit=gestures.edit();
+    for(String binding:bindings){updated.put(binding,replacement);edit.putString(binding,replacement);}
+    try{GestureSnapshot.validate(updated);}
+    catch(JSONException tooLarge){Toast.makeText(service,tooLarge.getMessage(),Toast.LENGTH_LONG).show();return;}
+    edit.apply();
+   }
+   layout.items.remove(key);layout.folders.remove(key.substring(7));save();
+  }
+  render();position();
  }
  private void moveToFolder(String key,ArrayList<String> source){
   LinearLayout list=listBox();AlertDialog picker=builder("移到文件夹").setView(scrolling(list)).setNegativeButton("取消",null).create();

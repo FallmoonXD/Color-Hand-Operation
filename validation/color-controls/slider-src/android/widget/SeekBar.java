@@ -10,7 +10,9 @@ public class SeekBar {
     private OnSeekBarChangeListener listener;
     private boolean enabled=true,dragging,pending;
     public boolean deferStart,dropCancelCallback;
-    public int cancels;
+    public int cancels,limits;
+    public int getMin(){return 0;}
+    public int getMax(){return 100;}
     public void setOnSeekBarChangeListener(OnSeekBarChangeListener listener){this.listener=listener;}
     public boolean isEnabled(){return enabled;}
     public void setEnabled(boolean value){enabled=value;}

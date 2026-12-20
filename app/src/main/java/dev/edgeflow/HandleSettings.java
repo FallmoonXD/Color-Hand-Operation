@@ -139,6 +139,9 @@ final class HandleSettings {
     static boolean hideInLandscape(SharedPreferences p){
         return p.getBoolean("hide_landscape",false)||!p.getBoolean("landscape_enabled",true);
     }
+    static void hideInLandscape(SharedPreferences prefs,boolean hide){
+        prefs.edit().remove("landscape_enabled").putBoolean("hide_landscape",hide).apply();
+    }
     private static void put(SharedPreferences.Editor e, String id, Geometry g) {
         e.putFloat(id + "_handle_width_dp", g.width).putFloat(id + "_handle_start_fraction", g.start).putFloat(id + "_handle_end_fraction", g.end);
         putLandscapeWidth(e,id,g.landscapeWidth);

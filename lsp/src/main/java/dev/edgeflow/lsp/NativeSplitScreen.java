@@ -41,7 +41,7 @@ final class NativeSplitScreen {
     }
 
     static NativeSplitScreen resolve(Context context){
-        if(!BackendIdentity.PKR110_BUILD.equals(Build.FINGERPRINT)
+        if(!BackendIdentity.verifiedFirmware(Build.FINGERPRINT)
                 ||context.checkSelfPermission("oplus.permission.OPLUS_COMPONENT_SAFE")!=PackageManager.PERMISSION_GRANTED)return null;
         try{
             Method deviceSupport=Class.forName("android.app.ActivityTaskManager").getMethod("supportsSplitScreenMultiWindow",Context.class);

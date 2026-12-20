@@ -17,6 +17,11 @@ public final class ColorCheckBox extends CheckBox {
     private void refreshTheme(){setTypeface(ColorOsTheme.typeface(getContext(),400));setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},{}},new int[]{ColorOsTheme.disabled(getContext()),ColorOsTheme.text(getContext())}));invalidate();}
     @Override public int getCompoundPaddingLeft(){return super.getCompoundPaddingLeft()+(getLayoutDirection()!=LAYOUT_DIRECTION_RTL&&length()>0?Math.round(8*getResources().getDisplayMetrics().density):0);}
     @Override public int getCompoundPaddingRight(){return super.getCompoundPaddingRight()+(getLayoutDirection()==LAYOUT_DIRECTION_RTL&&length()>0?Math.round(8*getResources().getDisplayMetrics().density):0);}
+    @Override public boolean performClick(){
+        boolean before=isChecked(),handled=super.performClick();
+        if(before!=isChecked())ColorOsTheme.selectionFeedback(this);
+        return handled;
+    }
     @Override public void jumpDrawablesToCurrentState(){super.jumpDrawablesToCurrentState();if(choice!=null)choice.stop();}
     @Override protected void onDetachedFromWindow(){choice.stop();super.onDetachedFromWindow();}
 }

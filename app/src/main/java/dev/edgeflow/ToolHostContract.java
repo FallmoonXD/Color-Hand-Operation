@@ -12,5 +12,8 @@ public final class ToolHostContract {
         return BackendActions.window(action)||BackendActions.command(action)||"edit_launcher".equals(action);
     }
     public static boolean isFolderAction(String action){return action!=null&&action.startsWith("folder:")&&action.length()>7;}
+    public static boolean followsGesture(String action){
+        return "quick_launcher".equals(action)||isFolderAction(action);
+    }
     private ToolHostContract(){}
 }

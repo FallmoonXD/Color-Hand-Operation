@@ -30,9 +30,16 @@ public final class ToolsConfig {
  }
  public static ArrayList<Item> parse(String raw)throws JSONException {
   JSONObject root=new JSONObject(raw);if(root.getInt("version")!=1)throw new JSONException("Unsupported layout version");JSONArray data=root.getJSONArray("items");ArrayList<Item> list=new ArrayList<>();HashSet<String> seen=new HashSet<>();
-  for(int i=0;i<data.length()&&list.size()<LIMIT;i++){JSONObject o=data.optJSONObject(i);if(o==null)continue;String key=o.optString("key");if(!seen.add(key))continue;
-   try{int id=Integer.parseInt(key);if(id>=0&&id<TITLES.length)list.add(builtin(id));continue;}catch(NumberFormatException ignored){}
-   if(key.startsWith("app:")&&ComponentName.unflattenFromString(key.substring(4))!=null)list.add(new Item(key,o.optString("label","应用")));
+  for(int i=0;i<data.length()&&list.size()<LIMIT;i++){
+   JSONObject o=data.optJSONObject(i);if(o==null)continue;
+   String key=o.optString("key");
+   if(key.startsWith("app:")){
+    ComponentName component=ComponentName.unflattenFromString(key.substring(4));
+    if(component!=null&&seen.add("app:"+component.flattenToString()))list.add(new Item(key,o.optString("label","应用")));
+   }else try{
+    int id=Integer.parseInt(key);
+    if(id>=0&&id<TITLES.length&&seen.add(Integer.toString(id)))list.add(builtin(id));
+   }catch(NumberFormatException ignored){}
   }return list;
  }
  public static String encode(List<Item> items)throws JSONException {JSONArray a=new JSONArray();for(Item i:items)a.put(new JSONObject().put("key",i.key).put("label",i.label));return new JSONObject().put("version",1).put("items",a).toString();}

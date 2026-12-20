@@ -86,8 +86,17 @@ public final class MappedGestureCheck {
         var area=GestureHandleConfig.safeArea(1000,2000,0,50,0,50);
         var s=new MappedGestureSession(new GestureProfile(p,false),area,1,8,id->true);
         ok(s.begin(0,10,1000,1000,"","1:dev.edgeflow/Main",true,true),"trial begins in main app");
+        var baseline=s.progress(1000);
+        ok(baseline!=null&&baseline.distance()==0&&baseline.longDistance()==Float.MAX_VALUE,"baseline reports disabled long distance");
+        ok(s.progress(1032)==null,"trial samples throttled under rapid move");
+        s.move(0,1,25,1000,1033,"1:dev.edgeflow/Main",true);
+        var partial=s.progress(1033);
+        ok(partial.distance()==15&&partial.elapsed()==33&&!partial.shortReady()&&partial.action()==null,"progress does not resolve an action");
+        ok(!s.owned()&&s.poll(1033)==null,"reading progress cannot claim or fire");
         s.move(0,1,70,1000,1100,"1:dev.edgeflow/Main",true);s.claim();
+        ok(s.progress(1100).shortReady()&&!s.feedback().fired(),"live short threshold and no early dispatch");
         var r=s.endTrial(0,70,1000,1200,"1:dev.edgeflow/Main",true);
+        ok(s.progress(1500)==null,"ended trial has no delayed progress");
         ok(r.kind()==1&&r.action().equals("screen_magnifier")&&r.source().equals("全局"),"trial can report unsupported actions without executing");
         ok(r.distance()==60&&r.shortDistance()==40,"trial reports actual recognizer distances");
         ok(s.poll(1300)==null&&s.end(0,70,1000,1300,"1:dev.edgeflow/Main",true)==null,"trial completion leaves no action to execute");
@@ -102,7 +111,21 @@ public final class MappedGestureCheck {
         p.put("quick_action_short",true);s=new MappedGestureSession(new GestureProfile(p,false),area,1,8,id->true);
         s.begin(0,10,1000,1000,"","1:dev.edgeflow/Main",true,true);s.move(0,1,70,1000,1100,"1:dev.edgeflow/Main",true);s.claim();
         ok(s.poll(1100)!=null,"quick trial fires a report while held");ok(s.report(1,1100).kind()==1,"quick report preserves diagnostic state");
+        ok(s.progress(1150)==null,"quick result is final");
         ok(s.endTrial(0,70,1000,1200,"1:dev.edgeflow/Main",true)==null,"quick trial is not reported twice");
+        p.put("left_long_enabled",true);p.put("quick_action_short",false);p.put("quick_action_long",false);
+        p.put("long_delay_ms",300);p.put("long_trigger_dp",90);
+        s=new MappedGestureSession(new GestureProfile(p,false),area,1,8,id->true);
+        s.begin(0,10,1000,1000,"","trial",true,true);s.move(0,1,110,1000,1100,"trial",true);s.claim();
+        ok(s.progress(1100).longReached()&&s.poll(1301)==null,"nonquick long is observational while held");
+        ok(s.pending(1100)<0&&s.trialDelay(1100)==200,"release-only trial alone schedules a hold reminder");
+        ok(s.progress(1299)!=null&&s.progress(1300).elapsed()==300,"hold threshold bypasses interim throttle");
+        ok(s.trialDelay(1300)<0&&s.progress(1301)==null,"no idle polling after reminder");
+        ok(s.endTrial(0,110,1000,1301,"trial",true).kind()==2,"live display does not change release classification");
+        s.begin(0,10,1000,1000,"","trial",true,true);s.move(0,2,110,1000,1100,"trial",true);
+        ok(s.progress(1100)==null,"multitouch is never reported as progress");
+        s.begin(0,10,1000,1000,"","trial",true,true);s.move(0,1,110,1000,1100,"other",true);
+        ok(s.progress(1100)==null,"focus change ends sampling");
     }
     private static void earlyClaimChecks(){
         Map<String,Object> p=base();p.put("left_long_enabled",false);p.put("action_left_straight_short","back");p.put("action_left_down_short","home");

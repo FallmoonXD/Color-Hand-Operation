@@ -57,14 +57,16 @@ public final class VolumeOverlay {
  public static void close(){if(current!=null)current.dismiss();}
  public static boolean isShowing(){return current!=null&&current.mounted&&!current.removed;}
  public static void show(Context c,float[] anchor){
-  if(current!=null){
-   boolean reopen=current.closing;
-   if(reopen){
-    current.closing=false;
-    current.cancelMotion();
+  VolumeOverlay active=current;
+  if(active!=null){
+   boolean reopen=active.closing;
+   active.closing=false;
+   active.adjusted(3000);
+   if(reopen&&!active.removed){
+    // Take over a visible window before the old exit can dispatch removal.
+    active.windowAlpha(active.progress);
+    if(!active.removed)active.motion.play(ToolAnimation.VOLUME_BUTTONS.active(c,true),true,null);
    }
-   current.adjusted(3000);
-   if(reopen)current.enter();
    return;
   }
   VolumeOverlay next=new VolumeOverlay(c,anchor);
@@ -255,8 +257,9 @@ public final class VolumeOverlay {
   progress=alpha;
   try{
    Window w=dialog==null?null:dialog.getWindow();WindowManager.LayoutParams p=w==null?params:w.getAttributes();
-   p.alpha=alpha;
-   if(closing)p.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;else p.flags&=~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+   int flags=closing?p.flags|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE:p.flags&~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+   if(p.alpha==alpha&&p.flags==flags)return;
+   p.alpha=alpha;p.flags=flags;
    if(w!=null)w.setAttributes(p);else manager.updateViewLayout(view,p);
   }catch(RuntimeException unavailable){remove();}
  }

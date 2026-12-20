@@ -67,7 +67,7 @@ public final class PersistentBridge extends ContentProvider {
                 requested=false;if(!local.edit().putBoolean("requested",false).commit())throw new IllegalStateException("Backend choice not applied");
             }
             if(method.equals("sync")){
-                GestureProfile.parse(arg);identity=sourceIdentity(c);
+                PersistentState.checkedRevision(arg);identity=sourceIdentity(c);
                 if(requested&&!identity.equals(local.getString("source",identity)))requested=false;
                 if(!local.edit().putString("profile",arg).putString("source",identity).putBoolean("requested",requested).commit())throw new IllegalStateException("Source update not saved");
             }

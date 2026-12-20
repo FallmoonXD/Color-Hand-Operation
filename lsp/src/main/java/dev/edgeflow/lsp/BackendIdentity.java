@@ -3,7 +3,11 @@ import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 /** Same implementation in CHO and the isolated development APK. */
 final class BackendIdentity {
-    static final String PKR110_BUILD="OnePlus/PKR110/OP60EBL1:17/AP3A.240617.008/V.33b0c14-cf643a-d39add:user/release-keys";
+    // Check each vendor entry point separately after matching the full firmware identity.
+    static boolean verifiedFirmware(String fingerprint){
+        return "OnePlus/PKR110/OP60EBL1:17/AP3A.240617.008/V.33b0c14-cf643a-d39add:user/release-keys".equals(fingerprint)
+            || "OnePlus/PKR110/OP60EBL1:17/AP3A.240617.008/V.124f78d_15006a0_14f775b:user/release-keys".equals(fingerprint);
+    }
     static final String APP="dev.edgeflow",PILOT="dev.edgeflow.lsp.pilot";
     private static volatile String module=APP,source="";
     private static volatile boolean debugPilot;

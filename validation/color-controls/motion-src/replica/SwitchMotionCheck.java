@@ -24,6 +24,10 @@ public final class SwitchMotionCheck {
         rejected.onTouchEvent(new MotionEvent(0,5,20));rejected.onTouchEvent(new MotionEvent(2,23,20));rejected.onTouchEvent(new MotionEvent(1,23,20));settle(rejected);
         check(!rejected.isChecked()&&rejected.position.value()==0,"drag release also honors listener-rejected state");
 
+        ColorSwitch h=new ColorSwitch();h.setChecked(true);check(h.feedback==0,"binding stays silent");
+        h.commitSelection(false);h.commitSelection(false);check(h.feedback==1,"row only pulses when selection changes");
+        h.performClick();check(h.feedback==2,"one switch click pulse");
+        rejected.performClick();check(rejected.feedback==0,"no feedback for rejected user change");
         ColorSwitch disabled=new ColorSwitch();disabled.setOnCheckedChangeListener((button,on)->button.setEnabled(false));disabled.setChecked(true);
         check(disabled.position.value()==1&&!disabled.position.running()&&disabled.frames.isEmpty(),"listener disabling switch stops both animations");
         disabled.setChecked(false);check(disabled.position.value()==0&&disabled.frames.isEmpty(),"disabled programmatic change snaps");

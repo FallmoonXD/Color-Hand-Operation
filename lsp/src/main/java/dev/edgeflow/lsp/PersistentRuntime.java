@@ -92,7 +92,7 @@ final class PersistentRuntime {
     void preview(String action,float[] anchor,ResultReceiver reply){
         if(!"RUNNING".equals(state)||!dev.edgeflow.ToolHostContract.supports(action)||anchor==null||anchor.length!=4){Bundle result=new Bundle();result.putString("tool_error","请先开启手势并确认连接");if(reply!=null)reply.send(0,result);return;}
         for(float value:anchor)if(!Float.isFinite(value))throw new IllegalArgumentException("Invalid preview anchor");
-        tools.show(action,anchor,reply);
+        tools.show(action,anchor,reply,false);
     }
     void settingsPreview(IBinder owner,Bundle regions,Bundle colors){if(session!=null)session.settingsPreview(owner,regions,colors);}
     void trial(IBinder owner,String application,ResultReceiver reply,boolean start)throws RemoteException{
@@ -170,7 +170,7 @@ final class PersistentRuntime {
             }
             // Accessibility is evaluated live. A stale serialized accessibility flag must not prevent resuming after it is disabled.
             GestureProfile live=new GestureProfile(profile.values,false);
-            if(session!=null&&session.snapshot().getBoolean("active")){session.update(live);tools.prepare();return;}
+            if(session!=null&&session.isActive()){session.update(live);tools.prepare();return;}
             takeOwnership.run();session=NativeInputSession.persistent(context,main,live,this::sessionChanged,tools,trial);starts++;error="";tools.prepare();
         }catch(NativeInputSession.NotReady transition){
             // Keyguard, power or rotation can change after the policy check, while IPCs run.
@@ -191,12 +191,13 @@ final class PersistentRuntime {
         }
         schedule();
     }
-    private void close(String reason){trial.clear();tools.close();if(session!=null&&session.snapshot().getBoolean("active"))session.close(reason);}
+    private void close(String reason){trial.clear();tools.close();if(session!=null&&session.isActive())session.close(reason);}
     Bundle snapshot(){
         Bundle b=session==null?new Bundle():session.snapshot();
         b.putLong("trial_generation",trial.generation());
         b.putBoolean("persistent_available",true);b.putBoolean("persistent_requested",requested());b.putBoolean("source_checked",checked);
         b.putString("persistent_revision",saved==null?"":saved.revision);b.putInt("remote_notifications",remoteChanges);
+        if(checked&&profile!=null)b.putString("source_revision",profile.revision);
         b.putString("lifecycle_event",lastEvent);
         b.putString("persistent_state",state);b.putString("persistent_error",error);b.putInt("session_starts",starts);b.putString("previous_session_reason",lastReason);
         return b;
